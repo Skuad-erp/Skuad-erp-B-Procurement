@@ -1,10 +1,18 @@
 spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${AUTH_JWKS_URI}
+          jws-algorithms:
+            - RS256
   application:
     name: procurement-service
   profiles:
     default: local
   jpa:
     open-in-view: false
+
 
 server:
   port: ${SERVER_PORT:8084}

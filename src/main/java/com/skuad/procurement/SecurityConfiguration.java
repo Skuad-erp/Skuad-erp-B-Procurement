@@ -38,7 +38,9 @@ class SecurityConfiguration {
                 new AuthorizationDecision(canManageVendors(authentication.get()));
 
         return http
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/vendors"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(
+                        "/api/vendors", "/api/vendors/{vendorCode}"
+                ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
@@ -46,6 +48,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
+                        .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)

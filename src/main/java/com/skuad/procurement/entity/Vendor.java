@@ -6,6 +6,7 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 @Entity
 @Table(name = "vendors")
@@ -16,16 +17,23 @@ public class Vendor {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Setter
     @Column(name = "vendor_code", nullable = false)
     private String vendorCode;
 
+    @Setter
     @Column(nullable = false)
     private String name;
 
+    @Setter
     @Column(name = "contact_person")
     private String contactPerson;
 
+    @Setter
     private String phone;
+
+    @Setter
     private String address;
 
     @Column(nullable = false)

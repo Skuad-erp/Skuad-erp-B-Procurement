@@ -42,4 +42,11 @@ public class VendorController {
     ){
         return ApiResponse.success(vendorService.getVendor(vendorCode));
     }
+    @PatchMapping("/{vendorCode}")
+    public ApiResponse<VendorDetailResponse> updateVendor(
+            @PathVariable("vendorCode") String vendorCode,
+            @Valid @RequestBody VendorUpdateRequest request
+    ) {
+        return ApiResponse.success(vendorService.updateVendor(vendorCode, request));
+    }
 }

@@ -8,6 +8,7 @@ import java.time.Instant;
 import org.springframework.context.annotation.*;
 import org.springframework.http.*;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -17,12 +18,14 @@ import org.springframework.security.oauth2.core.*;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.*;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
     @Bean
+    @Profile("postgres")
     SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper)
             throws Exception {
         AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
@@ -31,15 +34,18 @@ class SecurityConfiguration {
                     "AUTH_ACCESS_TOKEN_INVALID", "유효한 로그인 토큰이 필요합니다.");
         };
 
+        AuthorizationManager<RequestAuthorizationContext> vendorAccess = (authentication, context) ->
+                new AuthorizationDecision(canManageVendors(authentication.get()));
+
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/vendors"))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/vendors")
-                        .access((authentication, context) ->
-                                new AuthorizationDecision(canRegisterVendor(authentication.get())))
+                        .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)
@@ -52,6 +58,7 @@ class SecurityConfiguration {
     }
 
     @Bean
+    @Profile("postgres")
     OAuth2TokenValidator<Jwt> userAccessTokenValidator() {
         // sid는 사용자 로그인 세션의 식별자다. 내부 서비스 토큰에는 이 값이 없다.
         return new DelegatingOAuth2TokenValidator<>(
@@ -60,7 +67,17 @@ class SecurityConfiguration {
         );
     }
 
-    private boolean canRegisterVendor(Authentication authentication) {
+    @Bean
+    @Profile("!postgres")
+    SecurityFilterChain localSecurityFilterChain(HttpSecurity http) throws Exception {
+        return http
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                        .anyRequest().denyAll())
+                .build();
+    }
+
+    private boolean canManageVendors(Authentication authentication) {
         if (!(authentication instanceof JwtAuthenticationToken user)) {
             return false;
         }

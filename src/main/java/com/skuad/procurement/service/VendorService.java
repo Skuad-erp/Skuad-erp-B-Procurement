@@ -1,17 +1,24 @@
 package com.skuad.procurement.service;
 
-import com.skuad.procurement.dto.VendorCreateRequest;
-import com.skuad.procurement.dto.VendorCreateResponse;
+import com.skuad.procurement.dto.*;
 import com.skuad.procurement.entity.Vendor;
 import com.skuad.procurement.exception.DuplicateVendorCodeException;
+import com.skuad.procurement.exception.VendorNotFoundException;
 import com.skuad.procurement.repository.VendorRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+
 @Service
+@Profile("postgres")
 @RequiredArgsConstructor
 public class VendorService {
 
@@ -47,6 +54,42 @@ public class VendorService {
                 savedVendor.getVendorCode(),
                 savedVendor.getName(),
                 savedVendor.isActive()
+        );
+    }
+    public PageResponse<VendorListItemResponse> listVendors(int page, int size) {
+        PageRequest pageable = PageRequest.of(page -1, size, Sort.by("vendorCode"));
+
+        long offset = pageable.getOffset();
+        if(offset > Integer.MAX_VALUE) {
+            long totalCount = vendorRepository.count();
+            if(offset >= totalCount){
+                int totalPages = Math.toIntExact((totalCount+ size-1)/size);
+                return new PageResponse<>(List.of(),totalCount,totalPages);
+            }
+        }
+        Page<VendorListItemResponse> vendors = vendorRepository.findAll(pageable)
+                .map(vendor -> new VendorListItemResponse(
+                        vendor.getVendorCode(),
+                        vendor.getName(),
+                        vendor.isActive()
+                ));
+        return new PageResponse<>(
+                vendors.getContent(),
+                vendors.getTotalElements(),
+                vendors.getTotalPages()
+        );
+    }
+    public VendorDetailResponse getVendor(String vendorCode) {
+        Vendor vendor = vendorRepository.findByVendorCode(vendorCode)
+                .orElseThrow(VendorNotFoundException::new);
+
+        return new VendorDetailResponse(
+                vendor.getVendorCode(),
+                vendor.getName(),
+                vendor.getContactPerson(),
+                vendor.getPhone(),
+                vendor.getAddress(),
+                vendor.isActive()
         );
     }
 }

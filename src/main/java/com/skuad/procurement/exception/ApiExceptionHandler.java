@@ -22,6 +22,15 @@ public class ApiExceptionHandler {
                         "VENDOR_CODE_DUPLICATE", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(VendorNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleVendorNotFound(
+            VendorNotFoundException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.failure(
+                        "VENDOR_NOT_FOUND", exception.getMessage(), null));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(
             MethodArgumentNotValidException exception

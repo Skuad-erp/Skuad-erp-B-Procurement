@@ -38,17 +38,7 @@ public class VendorService {
                 .address(request.address())
                 .build();
 
-        Vendor savedVendor;
-        try {
-            savedVendor = vendorRepository.saveAndFlush(vendor);
-        } catch (DataIntegrityViolationException exception) {
-            if (exception.getCause() instanceof ConstraintViolationException violation
-                    && "uq_vendors_vendor_code".equals(violation.getConstraintName())) {
-                throw new DuplicateVendorCodeException();
-            }
-
-            throw exception;
-        }
+        Vendor savedVendor = saveVendor(vendor);
 
         return new VendorCreateResponse(
                 savedVendor.getVendorCode(),
@@ -83,6 +73,29 @@ public class VendorService {
         Vendor vendor = vendorRepository.findByVendorCode(vendorCode)
                 .orElseThrow(VendorNotFoundException::new);
 
+        return toDetailResponse(vendor);
+    }
+
+    @Transactional
+    public VendorDetailResponse updateVendor(String currentVendorCode, VendorUpdateRequest request) {
+        Vendor vendor = vendorRepository.findForUpdateByVendorCode(currentVendorCode)
+                .orElseThrow(VendorNotFoundException::new);
+
+        if (!vendor.getVendorCode().equals(request.vendorCode())
+                && vendorRepository.existsByVendorCode(request.vendorCode())) {
+            throw new DuplicateVendorCodeException();
+        }
+
+        vendor.setVendorCode(request.vendorCode());
+        vendor.setName(request.name());
+        vendor.setContactPerson(request.contactPerson());
+        vendor.setPhone(request.phone());
+        vendor.setAddress(request.address());
+
+        return toDetailResponse(saveVendor(vendor));
+    }
+
+    private VendorDetailResponse toDetailResponse(Vendor vendor) {
         return new VendorDetailResponse(
                 vendor.getVendorCode(),
                 vendor.getName(),
@@ -91,5 +104,17 @@ public class VendorService {
                 vendor.getAddress(),
                 vendor.isActive()
         );
+    }
+
+    private Vendor saveVendor(Vendor vendor) {
+        try {
+            return vendorRepository.saveAndFlush(vendor);
+        } catch (DataIntegrityViolationException exception) {
+            if (exception.getCause() instanceof ConstraintViolationException violation
+                    && "uq_vendors_vendor_code".equals(violation.getConstraintName())) {
+                throw new DuplicateVendorCodeException();
+            }
+            throw exception;
+        }
     }
 }

@@ -40,7 +40,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/skuad-erp/skuad-procurement-service:${{ github.sha }}
+      IMAGE: ghcr.io/skuad-erp/procurement:${{ github.sha }}
       IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
     steps:
       - uses: actions/checkout@v6

@@ -36,6 +36,7 @@ public class Vendor {
     @Setter
     private String address;
 
+    @Setter
     @Column(nullable = false)
     private boolean active = true;
 

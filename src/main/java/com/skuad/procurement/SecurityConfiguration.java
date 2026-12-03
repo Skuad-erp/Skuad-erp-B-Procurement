@@ -39,7 +39,9 @@ class SecurityConfiguration {
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
-                        "/api/vendors", "/api/vendors/{vendorCode}"
+                        "/api/vendors",
+                        "/api/vendors/{vendorCode}",
+                        "/api/vendors/{vendorCode}/activation"
                 ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -49,6 +51,8 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
+                        .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
+                        .access(vendorAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)

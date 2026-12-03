@@ -5,6 +5,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface VendorRepository extends JpaRepository<Vendor, Long> {
@@ -13,4 +14,6 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
     Optional<Vendor> findByVendorCode(String vendorCode);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Vendor> findForUpdateByVendorCode(String vendorCode);
+
+    List<Vendor> findAllByActiveTrueOrderByVendorCodeAsc();
 }

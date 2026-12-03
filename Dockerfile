@@ -16,5 +16,6 @@ RUN useradd --create-home --shell /usr/sbin/nologin spring
 COPY --from=builder --chown=spring:spring /app/app.jar app.jar
 USER spring
 
-EXPOSE 8084
+ENV SERVER_PORT=8080
+EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

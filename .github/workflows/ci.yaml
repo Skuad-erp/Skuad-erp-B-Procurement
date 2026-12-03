@@ -9,9 +9,29 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: skuad_procurement_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres -d skuad_procurement_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v6
 
@@ -23,6 +43,12 @@ jobs:
 
       - run: chmod +x gradlew
       - run: ./gradlew build --no-daemon
+        env:
+          SPRING_PROFILES_ACTIVE: postgres
+          DB_URL: jdbc:postgresql://localhost:5432/skuad_procurement_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          AUTH_JWKS_URI: http://127.0.0.1:18081/oauth2/jwks
 
   build-image:
     needs: build-and-test
@@ -30,7 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: docker build -t skuad-procurement-service:ci .
+      - run: docker build -t procurement:ci .
 
   publish-image:
     needs: build-and-test

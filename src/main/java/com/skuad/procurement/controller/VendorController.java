@@ -10,6 +10,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @Profile("postgres")
 @RequestMapping("/api/vendors")
@@ -35,6 +37,11 @@ public class VendorController {
         return ApiResponse.success(
                 vendorService.listVendors(request.page(), Integer.parseInt(request.size()))
         );
+    }
+
+    @GetMapping("/active-options")
+    public ApiResponse<List<VendorOptionResponse>>listActiveVendorOptions(){
+        return ApiResponse.success(vendorService.listActiveVendorOptions());
     }
     @GetMapping("/{vendorCode}")
     public ApiResponse<VendorDetailResponse> getVendor(

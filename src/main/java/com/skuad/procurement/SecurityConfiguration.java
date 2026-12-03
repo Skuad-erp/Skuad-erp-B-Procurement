@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Set;
 import org.springframework.context.annotation.*;
 import org.springframework.http.*;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -35,7 +36,12 @@ class SecurityConfiguration {
         };
 
         AuthorizationManager<RequestAuthorizationContext> vendorAccess = (authentication, context) ->
-                new AuthorizationDecision(canManageVendors(authentication.get()));
+                new AuthorizationDecision(canAccessVendors(authentication.get(),
+                        Set.of("ADMIN", "HQ_MANAGER")));
+
+        AuthorizationManager<RequestAuthorizationContext> vendorOptionsAccess = (authentication, context) ->
+                new AuthorizationDecision(canAccessVendors(authentication.get(),
+                        Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF")));
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
@@ -48,6 +54,7 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(vendorOptionsAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
@@ -84,7 +91,7 @@ class SecurityConfiguration {
                 .build();
     }
 
-    private boolean canManageVendors(Authentication authentication) {
+    private boolean canAccessVendors(Authentication authentication, Set<String> allowedRoles) {
         if (!(authentication instanceof JwtAuthenticationToken user)) {
             return false;
         }
@@ -95,7 +102,8 @@ class SecurityConfiguration {
         return "ACTIVE".equals(token.getClaimAsString("status"))
                 && "HQ".equals(token.getClaimAsString("tenancy_type"))
                 && "HQ".equals(token.getClaimAsString("tenancy_code"))
-                && ("ADMIN".equals(role) || "HQ_MANAGER".equals(role));
+                && role != null
+                && allowedRoles.contains(role);
     }
 
     private void writeAccessDenied(HttpServletResponse response, JsonMapper jsonMapper)

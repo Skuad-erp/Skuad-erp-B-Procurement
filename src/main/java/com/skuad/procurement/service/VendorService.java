@@ -27,7 +27,7 @@ public class VendorService {
     @Transactional
     public VendorCreateResponse createVendor(VendorCreateRequest request) {
         // 이미 등록된 코드를 먼저 확인한다. 요청이 동시에 와도 DB의 UNIQUE 제약이 중복 저장을 막는다.
-        if(vendorRepository.existsByVendorCode(request.vendorCode())){
+        if (vendorRepository.existsByVendorCode(request.vendorCode())) {
             throw new DuplicateVendorCodeException();
         }
         Vendor vendor = Vendor.builder()
@@ -46,15 +46,16 @@ public class VendorService {
                 savedVendor.isActive()
         );
     }
+
     public PageResponse<VendorListItemResponse> listVendors(int page, int size) {
-        PageRequest pageable = PageRequest.of(page -1, size, Sort.by("vendorCode"));
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by("vendorCode"));
 
         long offset = pageable.getOffset();
-        if(offset > Integer.MAX_VALUE) {
+        if (offset > Integer.MAX_VALUE) {
             long totalCount = vendorRepository.count();
-            if(offset >= totalCount){
-                int totalPages = Math.toIntExact((totalCount+ size-1)/size);
-                return new PageResponse<>(List.of(),totalCount,totalPages);
+            if (offset >= totalCount) {
+                int totalPages = Math.toIntExact((totalCount + size - 1) / size);
+                return new PageResponse<>(List.of(), totalCount, totalPages);
             }
         }
         Page<VendorListItemResponse> vendors = vendorRepository.findAll(pageable)
@@ -69,6 +70,14 @@ public class VendorService {
                 vendors.getTotalPages()
         );
     }
+
+    public List<VendorOptionResponse> listActiveVendorOptions() {
+        return vendorRepository.findAllByActiveTrueOrderByVendorCodeAsc().stream()
+                .map(vendor -> new VendorOptionResponse(vendor.getVendorCode(),
+                        vendor.getName()))
+                .toList();
+    }
+
     public VendorDetailResponse getVendor(String vendorCode) {
         Vendor vendor = vendorRepository.findByVendorCode(vendorCode)
                 .orElseThrow(VendorNotFoundException::new);

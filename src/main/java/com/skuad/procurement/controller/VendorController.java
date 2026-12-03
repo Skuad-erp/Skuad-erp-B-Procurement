@@ -49,4 +49,13 @@ public class VendorController {
     ) {
         return ApiResponse.success(vendorService.updateVendor(vendorCode, request));
     }
+
+    @PatchMapping("/{vendorCode}/activation")
+    public ApiResponse<VendorActivationResponse> updateVendorActivation(
+            @PathVariable("vendorCode") String vendorCode,
+            @Valid @RequestBody VendorActivationRequest request
+    ) {
+        boolean active = vendorService.updateVendorActivation(vendorCode, request.active());
+        return ApiResponse.success(new VendorActivationResponse(vendorCode, active));
+    }
 }

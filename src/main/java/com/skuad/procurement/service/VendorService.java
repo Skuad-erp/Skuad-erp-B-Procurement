@@ -95,6 +95,15 @@ public class VendorService {
         return toDetailResponse(saveVendor(vendor));
     }
 
+    @Transactional
+    public boolean updateVendorActivation(String vendorCode, boolean active) {
+        Vendor vendor = vendorRepository.findForUpdateByVendorCode(vendorCode)
+                .orElseThrow(VendorNotFoundException::new);
+
+        vendor.setActive(active);
+        return vendor.isActive();
+    }
+
     private VendorDetailResponse toDetailResponse(Vendor vendor) {
         return new VendorDetailResponse(
                 vendor.getVendorCode(),

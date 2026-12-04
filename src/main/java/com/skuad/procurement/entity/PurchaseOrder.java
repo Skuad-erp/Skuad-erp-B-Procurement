@@ -1,0 +1,67 @@
+package com.skuad.procurement.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "purchase_orders")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class PurchaseOrder {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "po_number", nullable = false, length = 40)
+    private String poNumber;
+
+    @Column(name = "vendor_id", nullable = false)
+    private Long vendorId;
+
+    @Column(name = "vendor_name_snapshot", nullable = false, length = 200)
+    private String vendorNameSnapshot;
+
+    @Column(name = "target_warehouse_code", nullable = false, length = 32)
+    private String targetWarehouseCode;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 24)
+    private PurchaseOrderStatus status;
+
+    @Column(name = "created_by", nullable = false, length = 32)
+    private String createdBy;
+
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+
+    @Column(name = "confirmed_by", length = 32)
+    private String confirmedBy;
+
+    @Column(name = "confirmed_at")
+    private LocalDateTime confirmedAt;
+
+    @Column(name = "confirmed_date")
+    private LocalDate confirmedDate;
+
+    @Column(name = "expected_arrival_date")
+    private LocalDate expectedArrivalDate;
+
+    @Column(name = "received_by", length = 32)
+    private String receivedBy;
+
+    @Column(name = "received_at")
+    private LocalDateTime receivedAt;
+
+    @Column(name = "received_date")
+    private LocalDate receivedDate;
+
+    @Column(name = "inventory_change_type", length = 20)
+    private String inventoryChangeType;
+
+    @Column(length = 500)
+    private String note;
+}

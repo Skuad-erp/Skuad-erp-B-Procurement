@@ -31,6 +31,15 @@ public class ApiExceptionHandler {
                         "VENDOR_NOT_FOUND", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(PurchaseOrderNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePurchaseOrderNotFound(
+            PurchaseOrderNotFoundException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.failure(
+                        "PO_NOT_FOUND", exception.getMessage(), null));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(
             MethodArgumentNotValidException exception

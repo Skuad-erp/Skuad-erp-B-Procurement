@@ -39,7 +39,7 @@ class SecurityConfiguration {
                 new AuthorizationDecision(canAccessVendors(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER")));
 
-        AuthorizationManager<RequestAuthorizationContext> vendorOptionsAccess = (authentication, context) ->
+        AuthorizationManager<RequestAuthorizationContext> hqReadAccess = (authentication, context) ->
                 new AuthorizationDecision(canAccessVendors(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF")));
 
@@ -54,12 +54,13 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(vendorOptionsAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(hqReadAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
                         .access(vendorAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqReadAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)

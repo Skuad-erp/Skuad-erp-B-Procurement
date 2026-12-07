@@ -13,6 +13,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import com.skuad.procurement.exception.InvalidPurchaseOrderDateRangeException;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @Profile("postgres")
@@ -74,5 +80,69 @@ public class PurchaseOrderService {
                 totalAmount,
                 List.copyOf(lines)
         );
+    }
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<PurchaseOrderListItemResponse> listPurchaseOrders(PurchaseOrderListRequest request) {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        LocalDate endDate = request.endDate() == null ? today : request.endDate();
+        LocalDate startDate = request.startDate() == null ? endDate.minusDays(90) : request.startDate();
+
+        if (startDate.isAfter(endDate)) {
+            throw new InvalidPurchaseOrderDateRangeException("시작일은 종료일보다 늦을 수 없습니다.");
+        }
+        if (ChronoUnit.DAYS.between(startDate, endDate) > 365) {
+            throw new InvalidPurchaseOrderDateRangeException("조회 기간은 최대 365일입니다.");
+        }
+
+        LocalDateTime startInclusive = startDate.atStartOfDay();
+        LocalDateTime endExclusive = endDate.plusDays(1).atStartOfDay();
+
+        List<PurchaseOrderStatus> requestedStatuses = request.statuses();
+        List<String> statuses = requestedStatuses == null || requestedStatuses.isEmpty()
+                ? List.of(PurchaseOrderStatus.DRAFT.name(),
+                PurchaseOrderStatus.CONFIRMED.name(),
+                PurchaseOrderStatus.RECEIVED.name())
+                : requestedStatuses.stream().map(PurchaseOrderStatus::name).toList();
+
+        String vendorCode = request.vendorCode() == null ? "" : request.vendorCode();
+        String keyword = request.keyword() == null ? "" : request.keyword().strip();
+        int pageSize = Integer.parseInt(request.size());
+        long offset = (request.page() - 1L) * pageSize;
+
+        long totalCount = purchaseOrderRepository.countListRows(
+                startInclusive, endExclusive, statuses, vendorCode, keyword);
+        int totalPages = Math.toIntExact(totalCount / pageSize + (totalCount % pageSize == 0 ? 0 : 1));
+
+        if (offset >= totalCount) {
+            return new PageResponse<>(List.of(), totalCount, totalPages);
+        }
+
+        List<PurchaseOrderListRow> rows = purchaseOrderRepository.findListRows(
+                startInclusive, endExclusive, statuses, vendorCode, keyword,
+                request.sortBy(), request.sortDirection(), pageSize, offset);
+
+        List<PurchaseOrderListItemResponse> items = new ArrayList<>();
+        for (PurchaseOrderListRow row : rows) {
+            PurchaseOrderStatus status = PurchaseOrderStatus.valueOf(row.getStatus());
+            LocalDate arrivalDate = row.getExpectedArrivalDate();
+            boolean delayed = status == PurchaseOrderStatus.CONFIRMED
+                    && arrivalDate != null && arrivalDate.isBefore(today);
+
+            items.add(new PurchaseOrderListItemResponse(
+                    row.getPoNumber(),
+                    row.getVendorCode(),
+                    row.getVendorName(),
+                    row.getCreatedAt(),
+                    arrivalDate,
+                    Math.toIntExact(row.getLineCount()),
+                    row.getTotalQuantity(),
+                    row.getTotalQuantityUnit(),
+                    row.getTotalAmount(),
+                    status,
+                    delayed
+            ));
+        }
+
+        return new PageResponse<>(List.copyOf(items), totalCount, totalPages);
     }
 }

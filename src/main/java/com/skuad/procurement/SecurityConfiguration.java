@@ -61,6 +61,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
                         .access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqReadAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqReadAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqReadAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

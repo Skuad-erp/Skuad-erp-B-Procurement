@@ -24,6 +24,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PurchaseOrderService {
 
+    private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
+    private static final int DEFAULT_LOOKBACK_DAYS = 90;
+
     private static final LocalDate MIN_LIST_DATE = LocalDate.of(1, 1, 1);
     private static final LocalDate MAX_LIST_DATE = LocalDate.of(9999, 12, 31);
 
@@ -88,11 +91,11 @@ public class PurchaseOrderService {
         validateListDate("startDate", request.startDate());
         validateListDate("endDate", request.endDate());
 
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
         LocalDate endDate = request.endDate() == null ? today : request.endDate();
         LocalDate startDate = request.startDate();
         if (startDate == null) {
-            startDate = endDate.minusDays(90);
+            startDate = endDate.minusDays(DEFAULT_LOOKBACK_DAYS);
             if (startDate.isBefore(MIN_LIST_DATE)) {
                 startDate = MIN_LIST_DATE;
             }
@@ -156,6 +159,15 @@ public class PurchaseOrderService {
         }
 
         return new PageResponse<>(List.copyOf(items), totalCount, totalPages);
+    }
+
+    @Transactional(readOnly = true)
+    public PurchaseOrderSummaryResponse getPurchaseOrderSummary() {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        LocalDateTime startInclusive = today.minusDays(DEFAULT_LOOKBACK_DAYS).atStartOfDay();
+        LocalDateTime endExclusive = today.plusDays(1).atStartOfDay();
+
+        return purchaseOrderRepository.findSummary(startInclusive, endExclusive, today);
     }
 
     private static void validateListDate(String field, LocalDate date) {

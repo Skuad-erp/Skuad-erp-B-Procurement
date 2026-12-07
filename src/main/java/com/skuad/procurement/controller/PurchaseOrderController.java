@@ -26,6 +26,12 @@ public class PurchaseOrderController {
     ){
         return ApiResponse.success(purchaseOrderService.listPurchaseOrders(request));
     }
+
+    @GetMapping("/summary")
+    public ApiResponse<PurchaseOrderSummaryResponse> getPurchaseOrderSummary() {
+        return ApiResponse.success(purchaseOrderService.getPurchaseOrderSummary());
+    }
+
     @GetMapping("/{poNumber}")
     public ApiResponse<PurchaseOrderDetailResponse> getPurchaseOrder(
             @PathVariable("poNumber") String poNumber

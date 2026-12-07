@@ -1,10 +1,12 @@
 package com.skuad.procurement.repository;
 
+import com.skuad.procurement.dto.PurchaseOrderSummaryResponse;
 import com.skuad.procurement.entity.PurchaseOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -86,5 +88,22 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             @Param("statuses") List<String> statuses,
             @Param("vendorCode") String vendorCode,
             @Param("keyword") String keyword
+    );
+    @Query(value = """
+            SELECT count(*) AS "totalCount",
+                   count(*) FILTER (WHERE po.status = 'DRAFT') AS "draftCount",
+                   count(*) FILTER (WHERE po.status = 'CONFIRMED') AS "confirmedCount",
+                   count(*) FILTER (
+                       WHERE po.status = 'CONFIRMED' AND po.expected_arrival_date < :today
+                   ) AS "delayedCount"
+            FROM purchase_orders po
+            WHERE po.created_at >= :startInclusive
+              AND po.created_at < :endExclusive
+              AND po.status <> 'CANCELED'
+            """, nativeQuery = true)
+    PurchaseOrderSummaryResponse findSummary(
+            @Param("startInclusive") LocalDateTime startInclusive,
+            @Param("endExclusive") LocalDateTime endExclusive,
+            @Param("today") LocalDate today
     );
 }

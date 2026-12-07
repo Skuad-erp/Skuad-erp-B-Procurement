@@ -48,7 +48,7 @@ public class ApiExceptionHandler {
                 .body(ApiResponse.failure(
                         "VALIDATION_ERROR",
                         "요청 값이 올바르지 않습니다.",
-                        Map.of("endDate", exception.getMessage())));
+                        Map.of(exception.getField(), exception.getMessage())));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

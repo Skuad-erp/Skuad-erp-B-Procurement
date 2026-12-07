@@ -1,8 +1,14 @@
 package com.skuad.procurement.exception;
 
+import lombok.Getter;
+
+@Getter
 public class InvalidPurchaseOrderDateRangeException extends RuntimeException {
 
-    public InvalidPurchaseOrderDateRangeException(String message) {
+    private final String field;
+
+    public InvalidPurchaseOrderDateRangeException(String field, String message) {
         super(message);
+        this.field = field;
     }
 }

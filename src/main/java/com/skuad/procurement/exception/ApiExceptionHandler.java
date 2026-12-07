@@ -58,7 +58,10 @@ public class ApiExceptionHandler {
         Map<String, String> details = new LinkedHashMap<>();
 
         for (FieldError error : exception.getBindingResult().getFieldErrors()) {
-            details.putIfAbsent(error.getField(), error.getDefaultMessage());
+            String message = error.isBindingFailure()
+                    ? "입력값의 형식이 올바르지 않습니다."
+                    : error.getDefaultMessage();
+            details.putIfAbsent(error.getField(), message);
         }
 
         return ResponseEntity.badRequest()

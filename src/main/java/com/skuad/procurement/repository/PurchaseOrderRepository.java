@@ -2,10 +2,89 @@ package com.skuad.procurement.repository;
 
 import com.skuad.procurement.entity.PurchaseOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
+    String MATCHING_ORDERS = """
+            FROM purchase_orders po
+            JOIN vendors v ON v.id = po.vendor_id
+            WHERE po.created_at >= :startInclusive
+              AND po.created_at < :endExclusive
+              AND po.status IN (:statuses)
+              AND (:vendorCode = '' OR v.vendor_code = :vendorCode)
+              AND (:keyword = ''
+                   OR strpos(lower(po.po_number), lower(:keyword)) > 0
+                   OR strpos(lower(po.vendor_name_snapshot), lower(:keyword)) > 0)
+            """;
+
     Optional<PurchaseOrder> findByPoNumber(String poNumber);
+
+    @Query(value = """
+            WITH matched AS (
+                SELECT po.id, po.po_number, v.vendor_code, po.vendor_name_snapshot,
+                       po.created_at, po.expected_arrival_date, po.status
+            """ + MATCHING_ORDERS + """
+            )
+            SELECT po.po_number AS "poNumber",
+                   po.vendor_code AS "vendorCode",
+                   po.vendor_name_snapshot AS "vendorName",
+                   po.created_at AS "createdAt",
+                   po.expected_arrival_date AS "expectedArrivalDate",
+                   totals.line_count AS "lineCount",
+                   CASE WHEN totals.unit_count = 1 THEN totals.quantity END AS "totalQuantity",
+                   CASE WHEN totals.unit_count = 1 THEN totals.unit END AS "totalQuantityUnit",
+                   totals.amount AS "totalAmount",
+                   po.status AS "status"
+            FROM matched po
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS line_count,
+                       count(DISTINCT pol.unit_snapshot) AS unit_count,
+                       sum(pol.ordered_quantity) AS quantity,
+                       min(pol.unit_snapshot) AS unit,
+                       coalesce(sum(pol.unit_price_snapshot * pol.ordered_quantity), 0) AS amount
+                FROM purchase_order_lines pol
+                WHERE pol.po_id = po.id
+            ) totals
+            ORDER BY
+                CASE WHEN :sortBy = 'createdAt' AND :sortDirection = 'asc'
+                     THEN po.created_at END ASC,
+                CASE WHEN :sortBy = 'createdAt' AND :sortDirection = 'desc'
+                     THEN po.created_at END DESC,
+                CASE WHEN :sortBy = 'expectedArrivalDate' AND :sortDirection = 'asc'
+                     THEN po.expected_arrival_date END ASC NULLS LAST,
+                CASE WHEN :sortBy = 'expectedArrivalDate' AND :sortDirection = 'desc'
+                     THEN po.expected_arrival_date END DESC NULLS LAST,
+                CASE WHEN :sortBy = 'totalAmount' AND :sortDirection = 'asc'
+                     THEN totals.amount END ASC,
+                CASE WHEN :sortBy = 'totalAmount' AND :sortDirection = 'desc'
+                     THEN totals.amount END DESC,
+                po.po_number ASC
+            LIMIT :pageSize OFFSET :offset
+            """, nativeQuery = true)
+    List<PurchaseOrderListRow> findListRows(
+            @Param("startInclusive") LocalDateTime startInclusive,
+            @Param("endExclusive") LocalDateTime endExclusive,
+            @Param("statuses") List<String> statuses,
+            @Param("vendorCode") String vendorCode,
+            @Param("keyword") String keyword,
+            @Param("sortBy") String sortBy,
+            @Param("sortDirection") String sortDirection,
+            @Param("pageSize") int pageSize,
+            @Param("offset") long offset
+    );
+
+    @Query(value = "SELECT count(*) " + MATCHING_ORDERS, nativeQuery = true)
+    long countListRows(
+            @Param("startInclusive") LocalDateTime startInclusive,
+            @Param("endExclusive") LocalDateTime endExclusive,
+            @Param("statuses") List<String> statuses,
+            @Param("vendorCode") String vendorCode,
+            @Param("keyword") String keyword
+    );
 }

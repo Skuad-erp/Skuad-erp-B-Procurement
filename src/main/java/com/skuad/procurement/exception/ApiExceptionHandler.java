@@ -40,6 +40,17 @@ public class ApiExceptionHandler {
                         "PO_NOT_FOUND", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(InvalidPurchaseOrderDateRangeException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidPurchaseOrderDateRange(
+            InvalidPurchaseOrderDateRangeException exception
+    ) {
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.failure(
+                        "VALIDATION_ERROR",
+                        "요청 값이 올바르지 않습니다.",
+                        Map.of(exception.getField(), exception.getMessage())));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(
             MethodArgumentNotValidException exception
@@ -47,7 +58,10 @@ public class ApiExceptionHandler {
         Map<String, String> details = new LinkedHashMap<>();
 
         for (FieldError error : exception.getBindingResult().getFieldErrors()) {
-            details.putIfAbsent(error.getField(), error.getDefaultMessage());
+            String message = error.isBindingFailure()
+                    ? "입력값의 형식이 올바르지 않습니다."
+                    : error.getDefaultMessage();
+            details.putIfAbsent(error.getField(), message);
         }
 
         return ResponseEntity.badRequest()

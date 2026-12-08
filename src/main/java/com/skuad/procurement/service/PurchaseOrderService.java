@@ -134,7 +134,7 @@ public class PurchaseOrderService {
 
         List<PurchaseOrderListRow> rows = purchaseOrderRepository.findListRows(
                 startInclusive, endExclusive, statuses, vendorCode, keyword,
-                request.sortBy(), request.sortDirection(), pageSize, offset);
+                request.sort(), request.direction(), pageSize, offset);
 
         List<PurchaseOrderListItemResponse> items = new ArrayList<>();
         for (PurchaseOrderListRow row : rows) {

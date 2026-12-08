@@ -28,15 +28,15 @@ public record PurchaseOrderListRequest(
 
         @Pattern(regexp = "createdAt|expectedArrivalDate|totalAmount",
                 message = "정렬 기준은 등록일, 도착 예정일, 총금액 중 하나여야 합니다.")
-        String sortBy,
+        String sort,
 
         @Pattern(regexp = "asc|desc", message = "정렬 방향은 asc 또는 desc여야 합니다.")
-        String sortDirection
+        String direction
 ) {
     public PurchaseOrderListRequest {
         page = page == null ? 1 : page;
         size = size == null ? "20" : size;
-        sortBy = sortBy == null ? "createdAt" : sortBy;
-        sortDirection = sortDirection == null ? "desc" : sortDirection;
+        sort = sort == null ? "createdAt" : sort;
+        direction = direction == null ? "desc" : direction;
     }
 }

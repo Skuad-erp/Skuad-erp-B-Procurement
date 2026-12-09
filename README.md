@@ -18,14 +18,16 @@ Java 17을 설치한 뒤 프로젝트 폴더에서 실행합니다. IntelliJ에�
 
 ## PostgreSQL 연결
 
-PostgreSQL에 서비스용 데이터베이스를 만든 뒤 `postgres` 프로필을 사용합니다.
+PostgreSQL에 서비스용 데이터베이스를 만든 뒤 `postgres` 프로필을 사용합니다. 아래는 개발 PC에서 Procurement를 실행하고 User/Auth의 공개키 포트를 `18081`로 연결한 예시입니다.
 
 ```bash
 SPRING_PROFILES_ACTIVE=postgres \
 DB_URL=jdbc:postgresql://localhost:5432/procurement_db \
 DB_USERNAME=postgres \
 DB_PASSWORD='<로컬 DB 비밀번호>' \
+AUTH_ISSUER_URI=http://user-auth:8080 \
+AUTH_JWKS_URI=http://127.0.0.1:18081/oauth2/jwks \
 ./gradlew bootRun
 ```
 
-현재 상태 점검을 제공하며 구매 업무 API와 Flyway 테이블 마이그레이션은 후속 개발에서 추가합니다.
+`AUTH_ISSUER_URI`는 User/Auth가 발급한 JWT의 `iss`와 일치해야 합니다. `AUTH_JWKS_URI`는 Procurement가 공개키를 읽을 수 있는 주소입니다. Compose에서 실행할 때의 예시는 `.env.example`에 있습니다.

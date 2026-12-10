@@ -48,6 +48,7 @@ jobs:
           DB_URL: jdbc:postgresql://localhost:5432/skuad_procurement_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
+          AUTH_ISSUER_URI: http://user-auth:8080
           AUTH_JWKS_URI: http://127.0.0.1:18081/oauth2/jwks
 
   build-image:

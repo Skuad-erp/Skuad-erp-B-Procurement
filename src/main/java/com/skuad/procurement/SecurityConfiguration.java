@@ -1,11 +1,14 @@
 package com.skuad.procurement;
 
 import com.skuad.procurement.dto.ApiResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.*;
 import org.springframework.http.*;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -20,6 +23,10 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.*;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
@@ -27,8 +34,12 @@ class SecurityConfiguration {
 
     @Bean
     @Profile("postgres")
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper)
-            throws Exception {
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JsonMapper jsonMapper,
+            @Qualifier("requestMappingHandlerMapping")
+            ObjectProvider<RequestMappingHandlerMapping> handlerMappings
+    ) throws Exception {
         AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             writeError(response, jsonMapper, HttpStatus.UNAUTHORIZED,
@@ -36,33 +47,39 @@ class SecurityConfiguration {
         };
 
         AuthorizationManager<RequestAuthorizationContext> vendorAccess = (authentication, context) ->
-                new AuthorizationDecision(canAccessVendors(authentication.get(),
+                new AuthorizationDecision(hasActiveHqRole(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER")));
 
-        AuthorizationManager<RequestAuthorizationContext> hqReadAccess = (authentication, context) ->
-                new AuthorizationDecision(canAccessVendors(authentication.get(),
+        AuthorizationManager<RequestAuthorizationContext> hqAccess = (authentication, context) ->
+                new AuthorizationDecision(hasActiveHqRole(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF")));
+        var createPurchaseOrder = PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders");
+        var purchaseOrderGroup = PathPatternRequestMatcher.pathPattern("/api/purchase-orders/**");
+        RequestMatcher unsupportedPurchaseOrderMethod = request ->
+                purchaseOrderGroup.matches(request) && isUnsupportedMethod(request, handlerMappings);
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
                         "/api/vendors",
                         "/api/vendors/{vendorCode}",
                         "/api/vendors/{vendorCode}/activation"
-                ))
+                ).ignoringRequestMatchers(createPurchaseOrder, unsupportedPurchaseOrderMethod))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(hqReadAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
                         .access(vendorAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqReadAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqReadAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqReadAccess)
+                        .requestMatchers(createPurchaseOrder).access(hqAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqAccess)
+                        .requestMatchers(unsupportedPurchaseOrderMethod).access(hqAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)
@@ -72,6 +89,21 @@ class SecurityConfiguration {
                         .authenticationEntryPoint(unauthorized)
                         .jwt(Customizer.withDefaults()))
                 .build();
+    }
+
+    private static boolean isUnsupportedMethod(
+            HttpServletRequest request,
+            ObjectProvider<RequestMappingHandlerMapping> handlerMappings
+    ) {
+        try {
+            handlerMappings.getObject().getHandler(request);
+            return false;
+        } catch (HttpRequestMethodNotSupportedException exception) {
+            return true;
+        } catch (Exception exception) {
+            // Allow the fallback only when MVC confirms that no controller handles the method.
+            return false;
+        }
     }
 
     @Bean
@@ -94,7 +126,7 @@ class SecurityConfiguration {
                 .build();
     }
 
-    private boolean canAccessVendors(Authentication authentication, Set<String> allowedRoles) {
+    private boolean hasActiveHqRole(Authentication authentication, Set<String> allowedRoles) {
         if (!(authentication instanceof JwtAuthenticationToken user)) {
             return false;
         }

@@ -27,6 +27,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     Optional<PurchaseOrder> findByPoNumber(String poNumber);
 
+    @Query(value = "SELECT nextval('purchase_order_number_seq')", nativeQuery = true)
+    long nextPurchaseOrderSequence();
+
     @Query(value = """
             WITH matched AS (
                 SELECT po.id, po.po_number, v.vendor_code, po.vendor_name_snapshot,

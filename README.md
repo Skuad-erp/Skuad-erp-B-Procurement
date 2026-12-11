@@ -18,16 +18,25 @@ Java 17을 설치한 뒤 프로젝트 폴더에서 실행합니다. IntelliJ에�
 
 ## PostgreSQL 연결
 
-PostgreSQL에 서비스용 데이터베이스를 만든 뒤 `postgres` 프로필을 사용합니다. 아래는 개발 PC에서 Procurement를 실행하고 User/Auth의 공개키 포트를 `18081`로 연결한 예시입니다.
+PostgreSQL에 서비스용 데이터베이스를 만든 뒤 구매 주문 초안 저장까지 테스트하려면 `postgres,service-auth`를 사용합니다. `service-auth`에서 사용할 토큰 발급 주소와 Item·Inventory 주소는 각 서비스가 개발 PC에 공개한 포트에 맞춥니다. 아래는 User/Auth `18081`, Item `18082`, Inventory `18083`을 사용한 예시입니다.
 
 ```bash
-SPRING_PROFILES_ACTIVE=postgres \
+SPRING_PROFILES_ACTIVE=postgres,service-auth \
 DB_URL=jdbc:postgresql://localhost:5432/procurement_db \
 DB_USERNAME=postgres \
 DB_PASSWORD='<로컬 DB 비밀번호>' \
 AUTH_ISSUER_URI=http://user-auth:8080 \
 AUTH_JWKS_URI=http://127.0.0.1:18081/oauth2/jwks \
+AUTH_TOKEN_URI=http://127.0.0.1:18081/internal/oauth2/token \
+PROCUREMENT_CLIENT_ID=procurement \
+PROCUREMENT_CLIENT_SECRET='<개발용 Procurement 비밀값>' \
+ITEM_BASE_URL=http://127.0.0.1:18082 \
+INVENTORY_BASE_URL=http://127.0.0.1:18083 \
 ./gradlew bootRun
 ```
 
 `AUTH_ISSUER_URI`는 User/Auth가 발급한 JWT의 `iss`와 일치해야 합니다. `AUTH_JWKS_URI`는 Procurement가 공개키를 읽을 수 있는 주소입니다. Compose에서 실행할 때의 예시는 `.env.example`에 있습니다.
+
+DB 연결과 기존 조회 기능만 확인할 때는 `postgres` 프로필을 사용할 수 있습니다. 초안 저장을 검수할 때는 빈 초안으로 Inventory 창고 조회를, 품목이 있는 초안으로 Item 조회까지 확인합니다.
+
+개발용 샘플 주문이 필요하면 `dev`를 추가합니다. DB에 샘플이 참조하는 공급사 코드 `VD-001`부터 `VD-005`가 모두 있으면 샘플 주문을 한 번 적재합니다. 필요한 코드가 바뀌었거나 빠져 있으면 로그에 해당 코드를 표시하고 이 적재를 건너뜁니다. 전체 샘플을 확인할 때는 별도 개발용 DB를 사용합니다. 이후 `dev`를 끄거나 다시 켜도 저장된 주문과 품목은 유지됩니다.

@@ -13,6 +13,7 @@ public record PurchaseOrderDetailResponse(
         String vendorName,
         String targetWarehouseCode,
         PurchaseOrderStatus status,
+        long version,
         LocalDate expectedArrivalDate,
         String note,
         String createdBy,

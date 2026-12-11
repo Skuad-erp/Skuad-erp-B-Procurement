@@ -4,9 +4,16 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import com.skuad.procurement.dto.PurchaseOrderCreateRequest.Line;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.Setter;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.time.LocalDate;
 import java.util.EnumSet;
@@ -14,6 +21,12 @@ import java.util.List;
 
 @Getter
 public class PurchaseOrderUpdateRequest {
+
+    @Setter
+    @JsonDeserialize(using = VersionDeserializer.class)
+    @NotNull(message = "주문 버전을 입력해 주세요.")
+    @PositiveOrZero(message = "주문 버전은 0 이상이어야 합니다.")
+    private Long version;
 
     private String vendorCode;
 
@@ -71,5 +84,16 @@ public class PurchaseOrderUpdateRequest {
         EXPECTED_ARRIVAL_DATE,
         NOTE,
         LINES
+    }
+
+    public static final class VersionDeserializer extends ValueDeserializer<Long> {
+
+        @Override
+        public Long deserialize(JsonParser parser, DeserializationContext context) {
+            if (!parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
+                return context.reportInputMismatch(Long.class, "주문 버전은 정수여야 합니다.");
+            }
+            return parser.getLongValue();
+        }
     }
 }

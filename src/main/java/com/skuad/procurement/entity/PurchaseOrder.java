@@ -32,6 +32,9 @@ public class PurchaseOrder {
     @Column(nullable = false, length = 24)
     private PurchaseOrderStatus status;
 
+    @Column(nullable = false)
+    private long version;
+
     @Column(name = "created_by", nullable = false, length = 32)
     private String createdBy;
 
@@ -74,6 +77,8 @@ public class PurchaseOrder {
         this.targetWarehouseCode = targetWarehouseCode;
         this.expectedArrivalDate = expectedArrivalDate;
         this.note = note;
+        // 품목만 바뀌어도 같은 화면에서 연 요청을 구분할 수 있도록 주문 버전을 올린다.
+        this.version++;
     }
 
     @Builder

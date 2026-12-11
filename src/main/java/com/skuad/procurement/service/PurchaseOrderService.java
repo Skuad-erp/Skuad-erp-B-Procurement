@@ -14,11 +14,13 @@ import com.skuad.procurement.exception.InvalidPurchaseOrderDateRangeException;
 import com.skuad.procurement.exception.InvalidPurchaseOrderInputException;
 import com.skuad.procurement.exception.PurchaseOrderNotFoundException;
 import com.skuad.procurement.exception.PurchaseOrderStatusConflictException;
+import com.skuad.procurement.exception.PurchaseOrderVersionConflictException;
 import com.skuad.procurement.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -92,13 +94,10 @@ public class PurchaseOrderService {
         });
     }
 
-    @Transactional
     public PurchaseOrderDetailResponse updateDraft(String poNumber, PurchaseOrderUpdateRequest request) {
-        PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
-                .orElseThrow(PurchaseOrderNotFoundException::new);
-        if (order.getStatus() != PurchaseOrderStatus.DRAFT) {
-            throw new PurchaseOrderStatusConflictException();
-        }
+        long version = request.getVersion();
+        boolean updatesLines = request.hasField(Field.LINES);
+        DraftSnapshot snapshot = readDraftSnapshot(poNumber, version, updatesLines);
 
         String vendorCode = request.hasField(Field.VENDOR_CODE)
                 ? requireUpdateCode(request.getVendorCode(), "vendorCode", "공급사 코드를 입력해 주세요.")
@@ -106,16 +105,12 @@ public class PurchaseOrderService {
         String targetWarehouseCode = request.hasField(Field.TARGET_WAREHOUSE_CODE)
                 ? requireUpdateCode(request.getTargetWarehouseCode(), "targetWarehouseCode",
                         "납품 창고 코드를 입력해 주세요.")
-                : order.getTargetWarehouseCode();
+                : snapshot.targetWarehouseCode();
 
-        LocalDate expectedArrivalDate = order.getExpectedArrivalDate();
         if (request.hasField(Field.EXPECTED_ARRIVAL_DATE)) {
-            expectedArrivalDate = request.getExpectedArrivalDate();
-            validateDraftExpectedArrivalDate(expectedArrivalDate, LocalDate.now(SEOUL_ZONE));
+            validateDraftExpectedArrivalDate(request.getExpectedArrivalDate(), LocalDate.now(SEOUL_ZONE));
         }
-        String note = request.hasField(Field.NOTE) ? request.getNote() : order.getNote();
 
-        boolean updatesLines = request.hasField(Field.LINES);
         if (updatesLines && request.getLines() == null) {
             throw new InvalidPurchaseOrderInputException("lines", "품목은 배열로 입력해 주세요.");
         }
@@ -123,23 +118,64 @@ public class PurchaseOrderService {
         List<PurchaseOrderCreateRequest.Line> requestedLines = updatesLines
                 ? normalizeDraftLines(request.getLines()) : List.of();
 
-        List<PurchaseOrderLine> existingLines =
-                purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
-        Map<String, PurchaseOrderLine> existingBySku = new HashMap<>();
-        for (PurchaseOrderLine line : existingLines) {
-            existingBySku.put(line.getSku(), line);
-        }
-
+        // 외부 응답을 기다리는 동안 주문 행을 잠그지 않는다.
         String warehouseCode = requireActiveHqWarehouse(targetWarehouseCode);
-        Map<String, LookupItem> newItemsBySku = lookupDraftItems(requestedLines, existingBySku.keySet());
-        Vendor vendor = vendorCode == null ? findActiveVendorById(order.getVendorId()) : findActiveVendor(vendorCode);
+        Map<String, LookupItem> newItemsBySku = lookupDraftItems(requestedLines, snapshot.savedSkus());
 
-        order.updateDraft(vendor, warehouseCode, expectedArrivalDate, note);
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            requireEditableVersion(order, version);
 
-        List<PurchaseOrderLine> resultLines = updatesLines
-                ? applyDraftLines(order.getId(), requestedLines, existingLines, existingBySku, newItemsBySku)
-                : existingLines;
-        return toDetailResponse(order, vendor, resultLines);
+            Vendor vendor = vendorCode == null ? findActiveVendorById(order.getVendorId()) : findActiveVendor(vendorCode);
+            LocalDate expectedArrivalDate = request.hasField(Field.EXPECTED_ARRIVAL_DATE)
+                    ? request.getExpectedArrivalDate() : order.getExpectedArrivalDate();
+            String note = request.hasField(Field.NOTE) ? request.getNote() : order.getNote();
+            order.updateDraft(vendor, warehouseCode, expectedArrivalDate, note);
+
+            List<PurchaseOrderLine> resultLines =
+                    purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+            if (updatesLines) {
+                Map<String, PurchaseOrderLine> existingBySku = new HashMap<>();
+                for (PurchaseOrderLine line : resultLines) {
+                    existingBySku.put(line.getSku(), line);
+                }
+                resultLines = applyDraftLines(order.getId(), requestedLines, resultLines, existingBySku, newItemsBySku);
+            }
+            return toDetailResponse(order, vendor, resultLines);
+        });
+    }
+
+    private DraftSnapshot readDraftSnapshot(String poNumber, long version, boolean updatesLines) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setReadOnly(true);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            requireEditableVersion(order, version);
+
+            Set<String> savedSkus = new HashSet<>();
+            if (updatesLines) {
+                for (PurchaseOrderLine line : purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId())) {
+                    savedSkus.add(line.getSku());
+                }
+            }
+            return new DraftSnapshot(order.getTargetWarehouseCode(), savedSkus);
+        });
+    }
+
+    private static void requireEditableVersion(PurchaseOrder order, long version) {
+        if (order.getStatus() != PurchaseOrderStatus.DRAFT) {
+            throw new PurchaseOrderStatusConflictException();
+        }
+        if (order.getVersion() != version) {
+            throw new PurchaseOrderVersionConflictException();
+        }
+    }
+
+    private record DraftSnapshot(String targetWarehouseCode, Set<String> savedSkus) {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -188,6 +224,7 @@ public class PurchaseOrderService {
                 order.getVendorNameSnapshot(),
                 order.getTargetWarehouseCode(),
                 order.getStatus(),
+                order.getVersion(),
                 order.getExpectedArrivalDate(),
                 order.getNote(),
                 order.getCreatedBy(),

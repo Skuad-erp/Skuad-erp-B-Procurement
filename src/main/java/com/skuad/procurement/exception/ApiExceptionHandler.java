@@ -55,6 +55,14 @@ public class ApiExceptionHandler {
                 .body(ApiResponse.failure("PO_STATUS_CONFLICT", exception.getMessage(), null));
     }
 
+    @ExceptionHandler(PurchaseOrderVersionConflictException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePurchaseOrderVersionConflict(
+            PurchaseOrderVersionConflictException exception
+    ) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.failure("PO_VERSION_CONFLICT", exception.getMessage(), null));
+    }
+
     @ExceptionHandler(InvalidPurchaseOrderDateRangeException.class)
     public ResponseEntity<ApiResponse<Void>> handleInvalidPurchaseOrderDateRange(
             InvalidPurchaseOrderDateRangeException exception

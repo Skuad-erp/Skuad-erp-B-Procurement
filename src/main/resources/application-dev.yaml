@@ -1,7 +1,0 @@
-spring:
-  flyway:
-    # A database with V5 may load the optional V4 demo seed on its first dev startup.
-    out-of-order: true
-    locations:
-      - classpath:db/migration
-      - classpath:db/demo

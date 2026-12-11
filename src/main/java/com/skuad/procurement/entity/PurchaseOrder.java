@@ -64,4 +64,25 @@ public class PurchaseOrder {
 
     @Column(length = 500)
     private String note;
+
+    @Builder
+    private PurchaseOrder(
+            String poNumber,
+            Vendor vendor,
+            String targetWarehouseCode,
+            String createdBy,
+            LocalDateTime createdAt,
+            LocalDate expectedArrivalDate,
+            String note
+    ) {
+        this.poNumber = poNumber;
+        this.vendorId = vendor.getId();
+        this.vendorNameSnapshot = vendor.getName();
+        this.targetWarehouseCode = targetWarehouseCode;
+        this.status = PurchaseOrderStatus.DRAFT;
+        this.createdBy = createdBy;
+        this.createdAt = createdAt;
+        this.expectedArrivalDate = expectedArrivalDate;
+        this.note = note;
+    }
 }

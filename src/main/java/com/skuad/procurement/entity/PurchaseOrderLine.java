@@ -38,4 +38,24 @@ public class PurchaseOrderLine {
 
     @Column(name = "received_quantity", nullable = false)
     private Integer receivedQuantity;
+
+    @Builder
+    private PurchaseOrderLine(
+            Long poId,
+            Integer lineNo,
+            String sku,
+            String nameSnapshot,
+            String unitSnapshot,
+            BigDecimal unitPriceSnapshot,
+            Integer orderedQuantity
+    ) {
+        this.poId = poId;
+        this.lineNo = lineNo;
+        this.sku = sku;
+        this.nameSnapshot = nameSnapshot;
+        this.unitSnapshot = unitSnapshot;
+        this.unitPriceSnapshot = unitPriceSnapshot;
+        this.orderedQuantity = orderedQuantity;
+        this.receivedQuantity = 0;
+    }
 }

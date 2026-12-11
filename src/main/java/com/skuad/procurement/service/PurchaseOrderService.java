@@ -1,15 +1,25 @@
 package com.skuad.procurement.service;
 
+import com.skuad.procurement.client.inventory.InventoryWarehouseClient;
+import com.skuad.procurement.client.inventory.InventoryWarehouseClient.WarehouseLookupUnavailableException;
+import com.skuad.procurement.client.inventory.InventoryWarehouseResponse;
+import com.skuad.procurement.client.item.ItemLookupClient;
+import com.skuad.procurement.client.item.ItemLookupClient.ItemLookupUnavailableException;
+import com.skuad.procurement.client.item.ItemLookupResponse;
+import com.skuad.procurement.client.item.ItemLookupResponse.LookupItem;
 import com.skuad.procurement.dto.*;
 import com.skuad.procurement.entity.*;
 import com.skuad.procurement.exception.InvalidPurchaseOrderDateRangeException;
+import com.skuad.procurement.exception.InvalidPurchaseOrderInputException;
 import com.skuad.procurement.exception.PurchaseOrderNotFoundException;
 import com.skuad.procurement.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -17,7 +27,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 @Profile("postgres")
@@ -26,6 +43,7 @@ public class PurchaseOrderService {
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
     private static final int DEFAULT_LOOKBACK_DAYS = 90;
+    private static final Pattern SKU_PATTERN = Pattern.compile("[A-Z0-9-]{1,50}");
 
     private static final LocalDate MIN_LIST_DATE = LocalDate.of(1, 1, 1);
     private static final LocalDate MAX_LIST_DATE = LocalDate.of(9999, 12, 31);
@@ -33,6 +51,51 @@ public class PurchaseOrderService {
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseOrderLineRepository purchaseOrderLineRepository;
     private final VendorRepository vendorRepository;
+    private final Optional<InventoryWarehouseClient> inventoryWarehouseClient;
+    private final Optional<ItemLookupClient> itemLookupClient;
+    private final PlatformTransactionManager transactionManager;
+
+    public PurchaseOrderCreateResponse createDraft(PurchaseOrderCreateRequest request, String createdBy) {
+        LocalDateTime createdAt = LocalDateTime.now(SEOUL_ZONE);
+        validateDraftExpectedArrivalDate(request.expectedArrivalDate(), createdAt.toLocalDate());
+
+        List<PurchaseOrderCreateRequest.Line> lines = normalizeDraftLines(request.lines());
+        String warehouseCode = requireActiveHqWarehouse(request.targetWarehouseCode());
+        Map<String, LookupItem> itemsBySku = lookupDraftItems(lines);
+
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return transaction.execute(status -> {
+            Vendor vendor = findActiveVendor(request.vendorCode());
+            PurchaseOrder order = purchaseOrderRepository.save(PurchaseOrder.builder()
+                    .poNumber(generatePurchaseOrderNumber(createdAt))
+                    .vendor(vendor)
+                    .targetWarehouseCode(warehouseCode)
+                    .createdBy(createdBy)
+                    .createdAt(createdAt)
+                    .expectedArrivalDate(request.expectedArrivalDate())
+                    .note(request.note())
+                    .build());
+
+            List<PurchaseOrderLine> orderLines = new ArrayList<>(lines.size());
+            for (int index = 0; index < lines.size(); index++) {
+                PurchaseOrderCreateRequest.Line line = lines.get(index);
+                LookupItem item = itemsBySku.get(line.sku());
+
+                orderLines.add(PurchaseOrderLine.builder()
+                        .poId(order.getId())
+                        .lineNo(index + 1)
+                        .sku(line.sku())
+                        .nameSnapshot(item.name())
+                        .unitSnapshot(item.unit())
+                        .unitPriceSnapshot(BigDecimal.valueOf(item.unitPrice()))
+                        .orderedQuantity(line.orderedQuantity())
+                        .build());
+            }
+            purchaseOrderLineRepository.saveAll(orderLines);
+
+            return new PurchaseOrderCreateResponse(order.getPoNumber(), order.getStatus());
+        });
+    }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PurchaseOrderDetailResponse getPurchaseOrder(String poNumber) {
@@ -86,6 +149,7 @@ public class PurchaseOrderService {
                 List.copyOf(lines)
         );
     }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<PurchaseOrderListItemResponse> listPurchaseOrders(PurchaseOrderListRequest request) {
         validateListDate("startDate", request.startDate());
@@ -168,6 +232,124 @@ public class PurchaseOrderService {
         LocalDateTime endExclusive = today.plusDays(1).atStartOfDay();
 
         return purchaseOrderRepository.findSummary(startInclusive, endExclusive, today);
+    }
+
+    private static List<PurchaseOrderCreateRequest.Line> normalizeDraftLines(
+            List<PurchaseOrderCreateRequest.Line> lines
+    ) {
+        if (lines == null) {
+            return List.of();
+        }
+
+        List<PurchaseOrderCreateRequest.Line> normalizedLines = new ArrayList<>(lines.size());
+        Set<String> seenSkus = new HashSet<>();
+
+        for (int index = 0; index < lines.size(); index++) {
+            PurchaseOrderCreateRequest.Line line = lines.get(index);
+            String sku = line.sku().strip().toUpperCase(Locale.ROOT);
+            String field = "lines[" + index + "].sku";
+
+            if (!SKU_PATTERN.matcher(sku).matches()) {
+                throw new InvalidPurchaseOrderInputException(
+                        field, "부품 코드는 영문 대문자, 숫자, 하이픈으로 1~50자여야 합니다.");
+            }
+            if (!seenSkus.add(sku)) {
+                throw new InvalidPurchaseOrderInputException(
+                        field, "같은 부품은 주문에 한 번만 추가할 수 있습니다.");
+            }
+
+            normalizedLines.add(new PurchaseOrderCreateRequest.Line(sku, line.orderedQuantity()));
+        }
+        return normalizedLines;
+    }
+
+    private Map<String, LookupItem> lookupDraftItems(List<PurchaseOrderCreateRequest.Line> lines) {
+        if (lines.isEmpty()) {
+            return Map.of();
+        }
+
+        ItemLookupClient client = itemLookupClient.orElseThrow(
+                () -> new ItemLookupUnavailableException("Item 부품 조회를 사용할 수 없습니다."));
+        List<String> skus = lines.stream().map(PurchaseOrderCreateRequest.Line::sku).toList();
+        ItemLookupResponse result = client.lookup(skus);
+
+        Map<String, LookupItem> itemsBySku = new HashMap<>();
+        Set<String> unaccountedSkus = new HashSet<>(skus);
+
+        for (LookupItem item : result.items()) {
+            if (!hasValidSnapshot(item) || !unaccountedSkus.remove(item.sku())) {
+                throw new ItemLookupUnavailableException("Item의 부품 응답이 올바르지 않습니다.");
+            }
+            itemsBySku.put(item.sku(), item);
+        }
+        for (String missingSku : result.missingSkus()) {
+            if (!unaccountedSkus.remove(missingSku)) {
+                throw new ItemLookupUnavailableException("Item의 누락 SKU 응답이 올바르지 않습니다.");
+            }
+        }
+        if (!unaccountedSkus.isEmpty()) {
+            throw new ItemLookupUnavailableException("Item 응답에 요청한 부품 정보가 빠져 있습니다.");
+        }
+
+        for (int index = 0; index < lines.size(); index++) {
+            String sku = lines.get(index).sku();
+            LookupItem item = itemsBySku.get(sku);
+            String field = "lines[" + index + "].sku";
+            if (item == null) {
+                throw new InvalidPurchaseOrderInputException(field, "존재하지 않는 부품 코드입니다.");
+            }
+            if (!item.active()) {
+                throw new InvalidPurchaseOrderInputException(field, "활성 부품만 주문할 수 있습니다.");
+            }
+        }
+        return itemsBySku;
+    }
+
+    private static boolean hasValidSnapshot(LookupItem item) {
+        return item != null
+                && item.name() != null && !item.name().isBlank() && item.name().length() <= 200
+                && item.unit() != null && !item.unit().isBlank() && item.unit().length() <= 8
+                && item.unitPrice() != null && item.unitPrice() >= 0
+                && item.active() != null;
+    }
+
+    private String generatePurchaseOrderNumber(LocalDateTime createdAt) {
+        long sequence = purchaseOrderRepository.nextPurchaseOrderSequence();
+        return String.format(Locale.ROOT, "PO-%04d-%04d", createdAt.getYear(), sequence);
+    }
+
+    private Vendor findActiveVendor(String vendorCode) {
+        return vendorRepository.findForUpdateByVendorCode(vendorCode)
+                .filter(Vendor::isActive)
+                .orElseThrow(() -> new InvalidPurchaseOrderInputException(
+                        "vendorCode", "활성 공급사를 선택해 주세요."));
+    }
+
+    private String requireActiveHqWarehouse(String warehouseCode) {
+        InventoryWarehouseClient client = inventoryWarehouseClient.orElseThrow(
+                () -> new WarehouseLookupUnavailableException("Inventory 창고 조회를 사용할 수 없습니다."));
+
+        return client.findByCode(warehouseCode)
+                .filter(warehouse -> "HQ".equals(warehouse.type())
+                        && Boolean.TRUE.equals(warehouse.active()))
+                .map(InventoryWarehouseResponse::code)
+                .orElseThrow(() -> new InvalidPurchaseOrderInputException(
+                        "targetWarehouseCode", "활성 본사 납품 창고를 선택해 주세요."));
+    }
+
+    private static void validateDraftExpectedArrivalDate(LocalDate expectedArrivalDate, LocalDate today) {
+        if (expectedArrivalDate == null) {
+            return;
+        }
+
+        LocalDate latestArrivalDate = today.plusYears(1);
+
+        if (expectedArrivalDate.isBefore(today)
+                || expectedArrivalDate.isAfter(latestArrivalDate)) {
+            throw new InvalidPurchaseOrderInputException(
+                    "expectedArrivalDate",
+                    "도착 예정일은 오늘부터 1년 뒤까지 입력할 수 있습니다.");
+        }
     }
 
     private static void validateListDate(String field, LocalDate date) {

@@ -65,6 +65,17 @@ public class PurchaseOrder {
     @Column(length = 500)
     private String note;
 
+    public void updateDraft(Vendor vendor, String targetWarehouseCode,
+                            LocalDate expectedArrivalDate, String note) {
+        if (!this.vendorId.equals(vendor.getId())) {
+            this.vendorId = vendor.getId();
+            this.vendorNameSnapshot = vendor.getName();
+        }
+        this.targetWarehouseCode = targetWarehouseCode;
+        this.expectedArrivalDate = expectedArrivalDate;
+        this.note = note;
+    }
+
     @Builder
     private PurchaseOrder(
             String poNumber,

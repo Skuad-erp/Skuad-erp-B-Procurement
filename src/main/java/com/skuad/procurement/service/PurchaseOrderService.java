@@ -8,10 +8,12 @@ import com.skuad.procurement.client.item.ItemLookupClient.ItemLookupUnavailableE
 import com.skuad.procurement.client.item.ItemLookupResponse;
 import com.skuad.procurement.client.item.ItemLookupResponse.LookupItem;
 import com.skuad.procurement.dto.*;
+import com.skuad.procurement.dto.PurchaseOrderUpdateRequest.Field;
 import com.skuad.procurement.entity.*;
 import com.skuad.procurement.exception.InvalidPurchaseOrderDateRangeException;
 import com.skuad.procurement.exception.InvalidPurchaseOrderInputException;
 import com.skuad.procurement.exception.PurchaseOrderNotFoundException;
+import com.skuad.procurement.exception.PurchaseOrderStatusConflictException;
 import com.skuad.procurement.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -27,6 +29,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -61,7 +64,7 @@ public class PurchaseOrderService {
 
         List<PurchaseOrderCreateRequest.Line> lines = normalizeDraftLines(request.lines());
         String warehouseCode = requireActiveHqWarehouse(request.targetWarehouseCode());
-        Map<String, LookupItem> itemsBySku = lookupDraftItems(lines);
+        Map<String, LookupItem> itemsBySku = lookupDraftItems(lines, Set.of());
 
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         return transaction.execute(status -> {
@@ -81,20 +84,62 @@ public class PurchaseOrderService {
                 PurchaseOrderCreateRequest.Line line = lines.get(index);
                 LookupItem item = itemsBySku.get(line.sku());
 
-                orderLines.add(PurchaseOrderLine.builder()
-                        .poId(order.getId())
-                        .lineNo(index + 1)
-                        .sku(line.sku())
-                        .nameSnapshot(item.name())
-                        .unitSnapshot(item.unit())
-                        .unitPriceSnapshot(BigDecimal.valueOf(item.unitPrice()))
-                        .orderedQuantity(line.orderedQuantity())
-                        .build());
+                orderLines.add(newOrderLine(order.getId(), index + 1, line, item));
             }
             purchaseOrderLineRepository.saveAll(orderLines);
 
             return new PurchaseOrderCreateResponse(order.getPoNumber(), order.getStatus());
         });
+    }
+
+    @Transactional
+    public PurchaseOrderDetailResponse updateDraft(String poNumber, PurchaseOrderUpdateRequest request) {
+        PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                .orElseThrow(PurchaseOrderNotFoundException::new);
+        if (order.getStatus() != PurchaseOrderStatus.DRAFT) {
+            throw new PurchaseOrderStatusConflictException();
+        }
+
+        String vendorCode = request.hasField(Field.VENDOR_CODE)
+                ? requireUpdateCode(request.getVendorCode(), "vendorCode", "공급사 코드를 입력해 주세요.")
+                : null;
+        String targetWarehouseCode = request.hasField(Field.TARGET_WAREHOUSE_CODE)
+                ? requireUpdateCode(request.getTargetWarehouseCode(), "targetWarehouseCode",
+                        "납품 창고 코드를 입력해 주세요.")
+                : order.getTargetWarehouseCode();
+
+        LocalDate expectedArrivalDate = order.getExpectedArrivalDate();
+        if (request.hasField(Field.EXPECTED_ARRIVAL_DATE)) {
+            expectedArrivalDate = request.getExpectedArrivalDate();
+            validateDraftExpectedArrivalDate(expectedArrivalDate, LocalDate.now(SEOUL_ZONE));
+        }
+        String note = request.hasField(Field.NOTE) ? request.getNote() : order.getNote();
+
+        boolean updatesLines = request.hasField(Field.LINES);
+        if (updatesLines && request.getLines() == null) {
+            throw new InvalidPurchaseOrderInputException("lines", "품목은 배열로 입력해 주세요.");
+        }
+
+        List<PurchaseOrderCreateRequest.Line> requestedLines = updatesLines
+                ? normalizeDraftLines(request.getLines()) : List.of();
+
+        List<PurchaseOrderLine> existingLines =
+                purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+        Map<String, PurchaseOrderLine> existingBySku = new HashMap<>();
+        for (PurchaseOrderLine line : existingLines) {
+            existingBySku.put(line.getSku(), line);
+        }
+
+        String warehouseCode = requireActiveHqWarehouse(targetWarehouseCode);
+        Map<String, LookupItem> newItemsBySku = lookupDraftItems(requestedLines, existingBySku.keySet());
+        Vendor vendor = vendorCode == null ? findActiveVendorById(order.getVendorId()) : findActiveVendor(vendorCode);
+
+        order.updateDraft(vendor, warehouseCode, expectedArrivalDate, note);
+
+        List<PurchaseOrderLine> resultLines = updatesLines
+                ? applyDraftLines(order.getId(), requestedLines, existingLines, existingBySku, newItemsBySku)
+                : existingLines;
+        return toDetailResponse(order, vendor, resultLines);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -108,6 +153,14 @@ public class PurchaseOrderService {
         List<PurchaseOrderLine> orderLines =
                 purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
 
+        return toDetailResponse(order, vendor, orderLines);
+    }
+
+    private static PurchaseOrderDetailResponse toDetailResponse(
+            PurchaseOrder order,
+            Vendor vendor,
+            List<PurchaseOrderLine> orderLines
+    ) {
         List<PurchaseOrderLineResponse> lines = new ArrayList<>();
         BigDecimal totalAmount = BigDecimal.ZERO;
 
@@ -234,6 +287,62 @@ public class PurchaseOrderService {
         return purchaseOrderRepository.findSummary(startInclusive, endExclusive, today);
     }
 
+    private List<PurchaseOrderLine> applyDraftLines(
+            Long poId,
+            List<PurchaseOrderCreateRequest.Line> requestedLines,
+            List<PurchaseOrderLine> existingLines,
+            Map<String, PurchaseOrderLine> existingBySku,
+            Map<String, LookupItem> newItemsBySku
+    ) {
+        Set<String> requestedSkus = new HashSet<>();
+        List<PurchaseOrderLine> resultLines = new ArrayList<>();
+        List<PurchaseOrderLine> addedLines = new ArrayList<>();
+        int lastLineNo = existingLines.isEmpty() ? 0 : existingLines.get(existingLines.size() - 1).getLineNo();
+
+        for (PurchaseOrderCreateRequest.Line requested : requestedLines) {
+            String sku = requested.sku();
+            requestedSkus.add(sku);
+            PurchaseOrderLine line = existingBySku.get(sku);
+            if (line == null) {
+                line = newOrderLine(poId, ++lastLineNo, requested, newItemsBySku.get(sku));
+                addedLines.add(line);
+            } else {
+                line.updateOrderedQuantity(requested.orderedQuantity());
+            }
+            resultLines.add(line);
+        }
+
+        List<PurchaseOrderLine> removedLines = existingLines.stream()
+                .filter(line -> !requestedSkus.contains(line.getSku()))
+                .toList();
+        purchaseOrderLineRepository.deleteAll(removedLines);
+        purchaseOrderLineRepository.saveAll(addedLines);
+
+        resultLines.sort(Comparator.comparingInt(PurchaseOrderLine::getLineNo));
+        return resultLines;
+    }
+
+    private static PurchaseOrderLine newOrderLine(
+            Long poId, int lineNo, PurchaseOrderCreateRequest.Line line, LookupItem item
+    ) {
+        return PurchaseOrderLine.builder()
+                .poId(poId)
+                .lineNo(lineNo)
+                .sku(line.sku())
+                .nameSnapshot(item.name())
+                .unitSnapshot(item.unit())
+                .unitPriceSnapshot(BigDecimal.valueOf(item.unitPrice()))
+                .orderedQuantity(line.orderedQuantity())
+                .build();
+    }
+
+    private static String requireUpdateCode(String value, String field, String message) {
+        if (value == null || value.isBlank()) {
+            throw new InvalidPurchaseOrderInputException(field, message);
+        }
+        return value;
+    }
+
     private static List<PurchaseOrderCreateRequest.Line> normalizeDraftLines(
             List<PurchaseOrderCreateRequest.Line> lines
     ) {
@@ -263,14 +372,20 @@ public class PurchaseOrderService {
         return normalizedLines;
     }
 
-    private Map<String, LookupItem> lookupDraftItems(List<PurchaseOrderCreateRequest.Line> lines) {
-        if (lines.isEmpty()) {
+    private Map<String, LookupItem> lookupDraftItems(
+            List<PurchaseOrderCreateRequest.Line> lines, Set<String> alreadySavedSkus
+    ) {
+        List<String> skus = lines.stream()
+                .map(PurchaseOrderCreateRequest.Line::sku)
+                .filter(sku -> !alreadySavedSkus.contains(sku))
+                .toList();
+
+        if (skus.isEmpty()) {
             return Map.of();
         }
 
         ItemLookupClient client = itemLookupClient.orElseThrow(
                 () -> new ItemLookupUnavailableException("Item 부품 조회를 사용할 수 없습니다."));
-        List<String> skus = lines.stream().map(PurchaseOrderCreateRequest.Line::sku).toList();
         ItemLookupResponse result = client.lookup(skus);
 
         Map<String, LookupItem> itemsBySku = new HashMap<>();
@@ -293,6 +408,9 @@ public class PurchaseOrderService {
 
         for (int index = 0; index < lines.size(); index++) {
             String sku = lines.get(index).sku();
+            if (alreadySavedSkus.contains(sku)) {
+                continue;
+            }
             LookupItem item = itemsBySku.get(sku);
             String field = "lines[" + index + "].sku";
             if (item == null) {
@@ -321,8 +439,17 @@ public class PurchaseOrderService {
     private Vendor findActiveVendor(String vendorCode) {
         return vendorRepository.findForUpdateByVendorCode(vendorCode)
                 .filter(Vendor::isActive)
-                .orElseThrow(() -> new InvalidPurchaseOrderInputException(
-                        "vendorCode", "활성 공급사를 선택해 주세요."));
+                .orElseThrow(PurchaseOrderService::invalidVendorCode);
+    }
+
+    private Vendor findActiveVendorById(Long vendorId) {
+        return vendorRepository.findForUpdateById(vendorId)
+                .filter(Vendor::isActive)
+                .orElseThrow(PurchaseOrderService::invalidVendorCode);
+    }
+
+    private static InvalidPurchaseOrderInputException invalidVendorCode() {
+        return new InvalidPurchaseOrderInputException("vendorCode", "활성 공급사를 선택해 주세요.");
     }
 
     private String requireActiveHqWarehouse(String warehouseCode) {

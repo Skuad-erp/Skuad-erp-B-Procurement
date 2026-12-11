@@ -30,6 +30,14 @@ public class PurchaseOrderController {
                 .body(ApiResponse.success(response));
     }
 
+    @PatchMapping("/{poNumber}")
+    public ApiResponse<PurchaseOrderDetailResponse> updateDraft(
+            @PathVariable("poNumber") String poNumber,
+            @Valid @RequestBody PurchaseOrderUpdateRequest request
+    ) {
+        return ApiResponse.success(purchaseOrderService.updateDraft(poNumber, request));
+    }
+
     @GetMapping
     public ApiResponse<PageResponse<PurchaseOrderListItemResponse>> listPurchaseOrders(
             @Valid @ModelAttribute PurchaseOrderListRequest request

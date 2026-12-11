@@ -2,7 +2,9 @@ package com.skuad.procurement.repository;
 
 import com.skuad.procurement.dto.PurchaseOrderSummaryResponse;
 import com.skuad.procurement.entity.PurchaseOrder;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -26,6 +28,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             """;
 
     Optional<PurchaseOrder> findByPoNumber(String poNumber);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<PurchaseOrder> findForUpdateByPoNumber(String poNumber);
 
     @Query(value = "SELECT nextval('purchase_order_number_seq')", nativeQuery = true)
     long nextPurchaseOrderSequence();

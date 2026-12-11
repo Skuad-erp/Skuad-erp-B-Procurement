@@ -15,5 +15,8 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Vendor> findForUpdateByVendorCode(String vendorCode);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Vendor> findForUpdateById(Long id);
+
     List<Vendor> findAllByActiveTrueOrderByVendorCodeAsc();
 }

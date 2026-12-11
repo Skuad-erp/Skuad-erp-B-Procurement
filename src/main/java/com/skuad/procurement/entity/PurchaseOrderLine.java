@@ -39,6 +39,10 @@ public class PurchaseOrderLine {
     @Column(name = "received_quantity", nullable = false)
     private Integer receivedQuantity;
 
+    public void updateOrderedQuantity(int orderedQuantity) {
+        this.orderedQuantity = orderedQuantity;
+    }
+
     @Builder
     private PurchaseOrderLine(
             Long poId,

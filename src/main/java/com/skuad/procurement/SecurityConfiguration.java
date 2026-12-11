@@ -54,6 +54,8 @@ class SecurityConfiguration {
                 new AuthorizationDecision(hasActiveHqRole(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF")));
         var createPurchaseOrder = PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders");
+        var updatePurchaseOrder =
+                PathPatternRequestMatcher.pathPattern(HttpMethod.PATCH, "/api/purchase-orders/{poNumber}");
         var purchaseOrderGroup = PathPatternRequestMatcher.pathPattern("/api/purchase-orders/**");
         RequestMatcher unsupportedPurchaseOrderMethod = request ->
                 purchaseOrderGroup.matches(request) && isUnsupportedMethod(request, handlerMappings);
@@ -63,7 +65,7 @@ class SecurityConfiguration {
                         "/api/vendors",
                         "/api/vendors/{vendorCode}",
                         "/api/vendors/{vendorCode}/activation"
-                ).ignoringRequestMatchers(createPurchaseOrder, unsupportedPurchaseOrderMethod))
+                ).ignoringRequestMatchers(createPurchaseOrder, updatePurchaseOrder, unsupportedPurchaseOrderMethod))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
@@ -75,7 +77,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
                         .access(vendorAccess)
-                        .requestMatchers(createPurchaseOrder).access(hqAccess)
+                        .requestMatchers(createPurchaseOrder, updatePurchaseOrder).access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqAccess)

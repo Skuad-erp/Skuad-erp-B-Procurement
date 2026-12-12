@@ -1,5 +1,6 @@
 package com.skuad.procurement.entity;
 
+import com.skuad.procurement.exception.PurchaseOrderStatusConflictException;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -78,6 +79,35 @@ public class PurchaseOrder {
         this.expectedArrivalDate = expectedArrivalDate;
         this.note = note;
         // 품목만 바뀌어도 같은 화면에서 연 요청을 구분할 수 있도록 주문 버전을 올린다.
+        this.version++;
+    }
+
+    public void confirm(String confirmedBy, LocalDateTime confirmedAt) {
+        if (this.status != PurchaseOrderStatus.DRAFT) {
+            throw new PurchaseOrderStatusConflictException(
+                    "초안 상태의 구매 주문만 확정할 수 있습니다.");
+        }
+
+        this.status = PurchaseOrderStatus.CONFIRMED;
+        this.confirmedBy = confirmedBy;
+        this.confirmedAt = confirmedAt;
+        this.confirmedDate = confirmedAt.toLocalDate();
+        this.version++;
+    }
+
+    public void cancel() {
+        if (this.status != PurchaseOrderStatus.DRAFT
+                && this.status != PurchaseOrderStatus.CONFIRMED) {
+            throw new PurchaseOrderStatusConflictException(
+                    "초안 또는 확정 상태의 구매 주문만 취소할 수 있습니다.");
+        }
+
+        if (this.inventoryChangeType != null) {
+            throw new PurchaseOrderStatusConflictException(
+                    "입고가 진행 중이거나 결과가 확인되지 않아 구매 주문을 취소할 수 없습니다.");
+        }
+
+        this.status = PurchaseOrderStatus.CANCELED;
         this.version++;
     }
 

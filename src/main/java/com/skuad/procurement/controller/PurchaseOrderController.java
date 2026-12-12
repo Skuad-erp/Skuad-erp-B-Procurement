@@ -38,6 +38,23 @@ public class PurchaseOrderController {
         return ApiResponse.success(purchaseOrderService.updateDraft(poNumber, request));
     }
 
+    @PostMapping("/{poNumber}/confirm")
+    public ApiResponse<PurchaseOrderDetailResponse> confirmDraft(
+            @PathVariable("poNumber") String poNumber,
+            @AuthenticationPrincipal Jwt user
+    ) {
+        String confirmedBy = user.getSubject();
+        PurchaseOrderDetailResponse response = purchaseOrderService.confirmDraft(poNumber, confirmedBy);
+        return ApiResponse.success(response);
+    }
+
+    @PostMapping("/{poNumber}/cancel")
+    public ApiResponse<PurchaseOrderDetailResponse> cancelPurchaseOrder(
+            @PathVariable("poNumber") String poNumber
+    ) {
+        return ApiResponse.success(purchaseOrderService.cancelPurchaseOrder(poNumber));
+    }
+
     @GetMapping
     public ApiResponse<PageResponse<PurchaseOrderListItemResponse>> listPurchaseOrders(
             @Valid @ModelAttribute PurchaseOrderListRequest request

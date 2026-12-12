@@ -46,7 +46,7 @@ class SecurityConfiguration {
                     "AUTH_ACCESS_TOKEN_INVALID", "유효한 로그인 토큰이 필요합니다.");
         };
 
-        AuthorizationManager<RequestAuthorizationContext> vendorAccess = (authentication, context) ->
+        AuthorizationManager<RequestAuthorizationContext> hqManagementAccess = (authentication, context) ->
                 new AuthorizationDecision(hasActiveHqRole(authentication.get(),
                         Set.of("ADMIN", "HQ_MANAGER")));
 
@@ -56,6 +56,10 @@ class SecurityConfiguration {
         var createPurchaseOrder = PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders");
         var updatePurchaseOrder =
                 PathPatternRequestMatcher.pathPattern(HttpMethod.PATCH, "/api/purchase-orders/{poNumber}");
+        var confirmPurchaseOrder =
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/confirm");
+        var cancelPurchaseOrder =
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/cancel");
         var purchaseOrderGroup = PathPatternRequestMatcher.pathPattern("/api/purchase-orders/**");
         RequestMatcher unsupportedPurchaseOrderMethod = request ->
                 purchaseOrderGroup.matches(request) && isUnsupportedMethod(request, handlerMappings);
@@ -65,19 +69,26 @@ class SecurityConfiguration {
                         "/api/vendors",
                         "/api/vendors/{vendorCode}",
                         "/api/vendors/{vendorCode}/activation"
-                ).ignoringRequestMatchers(createPurchaseOrder, updatePurchaseOrder, unsupportedPurchaseOrderMethod))
+                ).ignoringRequestMatchers(
+                        createPurchaseOrder,
+                        updatePurchaseOrder,
+                        confirmPurchaseOrder,
+                        cancelPurchaseOrder,
+                        unsupportedPurchaseOrderMethod))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/vendors").access(vendorAccess)
+                        .requestMatchers(HttpMethod.POST, "/api/vendors").access(hqManagementAccess)
                         .requestMatchers(HttpMethod.GET, "/api/vendors/active-options").access(hqAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(vendorAccess)
-                        .requestMatchers(HttpMethod.GET, "/api/vendors").access(vendorAccess)
-                        .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(vendorAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors/{vendorCode}").access(hqManagementAccess)
+                        .requestMatchers(HttpMethod.GET, "/api/vendors").access(hqManagementAccess)
+                        .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(hqManagementAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
-                        .access(vendorAccess)
-                        .requestMatchers(createPurchaseOrder, updatePurchaseOrder).access(hqAccess)
+                        .access(hqManagementAccess)
+                        .requestMatchers(createPurchaseOrder, updatePurchaseOrder, confirmPurchaseOrder)
+                        .access(hqAccess)
+                        .requestMatchers(cancelPurchaseOrder).access(hqManagementAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqAccess)

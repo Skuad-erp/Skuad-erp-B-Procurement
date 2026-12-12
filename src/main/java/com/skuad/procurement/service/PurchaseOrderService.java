@@ -147,6 +147,77 @@ public class PurchaseOrderService {
         });
     }
 
+    public PurchaseOrderDetailResponse confirmDraft(String poNumber, String confirmedBy) {
+        ConfirmationSnapshot snapshot = readConfirmationSnapshot(poNumber);
+
+        requireActiveHqWarehouse(snapshot.targetWarehouseCode());
+        validateConfirmationItems(snapshot.skus());
+
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            requireDraftForConfirmation(order);
+            if (order.getVersion() != snapshot.version()) {
+                throw new PurchaseOrderVersionConflictException();
+            }
+
+            Vendor vendor = findActiveVendorById(order.getVendorId());
+            List<PurchaseOrderLine> orderLines =
+                    purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+
+            LocalDateTime confirmedAt = LocalDateTime.now(SEOUL_ZONE);
+            validateConfirmationArrivalDate(order.getExpectedArrivalDate(), confirmedAt.toLocalDate());
+            order.confirm(confirmedBy, confirmedAt);
+
+            return toDetailResponse(order, vendor, orderLines);
+        });
+    }
+
+    private ConfirmationSnapshot readConfirmationSnapshot(String poNumber) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setReadOnly(true);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            requireDraftForConfirmation(order);
+            validateConfirmationArrivalDate(order.getExpectedArrivalDate(), LocalDate.now(SEOUL_ZONE));
+
+            if (order.getNote() != null && order.getNote().length() > 500) {
+                throw new InvalidPurchaseOrderInputException("note", "메모는 500자 이하여야 합니다.");
+            }
+
+            List<PurchaseOrderLine> orderLines =
+                    purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+            if (orderLines.isEmpty() || orderLines.size() > 100) {
+                throw new InvalidPurchaseOrderInputException("lines", "확정하려면 품목이 1~100줄이어야 합니다.");
+            }
+
+            List<String> skus = orderLines.stream()
+                    .map(PurchaseOrderLine::getSku)
+                    .toList();
+            return new ConfirmationSnapshot(order.getVersion(), order.getTargetWarehouseCode(), skus);
+        });
+    }
+
+    private static void requireDraftForConfirmation(PurchaseOrder order) {
+        if (order.getStatus() != PurchaseOrderStatus.DRAFT) {
+            throw new PurchaseOrderStatusConflictException("초안 상태의 구매 주문만 확정할 수 있습니다.");
+        }
+    }
+
+    private static void validateConfirmationArrivalDate(LocalDate expectedArrivalDate, LocalDate today) {
+        if (expectedArrivalDate == null) {
+            throw new InvalidPurchaseOrderInputException("expectedArrivalDate", "도착 예정일을 입력해 주세요.");
+        }
+        validateDraftExpectedArrivalDate(expectedArrivalDate, today);
+    }
+
+    private record ConfirmationSnapshot(long version, String targetWarehouseCode, List<String> skus) {
+    }
+
     private DraftSnapshot readDraftSnapshot(String poNumber, long version, boolean updatesLines) {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setReadOnly(true);
@@ -178,11 +249,22 @@ public class PurchaseOrderService {
     private record DraftSnapshot(String targetWarehouseCode, Set<String> savedSkus) {
     }
 
+    @Transactional
+    public PurchaseOrderDetailResponse cancelPurchaseOrder(String poNumber) {
+        PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                .orElseThrow(PurchaseOrderNotFoundException::new);
+        order.cancel();
+        return loadOrderDetail(order);
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PurchaseOrderDetailResponse getPurchaseOrder(String poNumber) {
         PurchaseOrder order = purchaseOrderRepository.findByPoNumber(poNumber)
                 .orElseThrow(PurchaseOrderNotFoundException::new);
+        return loadOrderDetail(order);
+    }
 
+    private PurchaseOrderDetailResponse loadOrderDetail(PurchaseOrder order) {
         Vendor vendor = vendorRepository.findById(order.getVendorId())
                 .orElseThrow(() -> new IllegalStateException("구매 주문에 연결된 공급사를 찾을 수 없습니다."));
 
@@ -417,6 +499,29 @@ public class PurchaseOrderService {
                 .filter(sku -> !alreadySavedSkus.contains(sku))
                 .toList();
 
+        Map<String, LookupItem> itemsBySku = lookupItemsBySku(skus);
+        if (itemsBySku.values().stream().anyMatch(item -> !hasValidSnapshot(item))) {
+            throw new ItemLookupUnavailableException("Item의 부품 응답이 올바르지 않습니다.");
+        }
+
+        for (int index = 0; index < lines.size(); index++) {
+            String sku = lines.get(index).sku();
+            if (!alreadySavedSkus.contains(sku)) {
+                requireActiveItem(itemsBySku.get(sku), index);
+            }
+        }
+
+        return itemsBySku;
+    }
+
+    private void validateConfirmationItems(List<String> skus) {
+        Map<String, LookupItem> itemsBySku = lookupItemsBySku(skus);
+        for (int index = 0; index < skus.size(); index++) {
+            requireActiveItem(itemsBySku.get(skus.get(index)), index);
+        }
+    }
+
+    private Map<String, LookupItem> lookupItemsBySku(List<String> skus) {
         if (skus.isEmpty()) {
             return Map.of();
         }
@@ -429,35 +534,33 @@ public class PurchaseOrderService {
         Set<String> unaccountedSkus = new HashSet<>(skus);
 
         for (LookupItem item : result.items()) {
-            if (!hasValidSnapshot(item) || !unaccountedSkus.remove(item.sku())) {
+            if (item == null || item.active() == null || !unaccountedSkus.remove(item.sku())) {
                 throw new ItemLookupUnavailableException("Item의 부품 응답이 올바르지 않습니다.");
             }
             itemsBySku.put(item.sku(), item);
         }
+
         for (String missingSku : result.missingSkus()) {
             if (!unaccountedSkus.remove(missingSku)) {
                 throw new ItemLookupUnavailableException("Item의 누락 SKU 응답이 올바르지 않습니다.");
             }
         }
+
         if (!unaccountedSkus.isEmpty()) {
             throw new ItemLookupUnavailableException("Item 응답에 요청한 부품 정보가 빠져 있습니다.");
         }
 
-        for (int index = 0; index < lines.size(); index++) {
-            String sku = lines.get(index).sku();
-            if (alreadySavedSkus.contains(sku)) {
-                continue;
-            }
-            LookupItem item = itemsBySku.get(sku);
-            String field = "lines[" + index + "].sku";
-            if (item == null) {
-                throw new InvalidPurchaseOrderInputException(field, "존재하지 않는 부품 코드입니다.");
-            }
-            if (!item.active()) {
-                throw new InvalidPurchaseOrderInputException(field, "활성 부품만 주문할 수 있습니다.");
-            }
-        }
         return itemsBySku;
+    }
+
+    private static void requireActiveItem(LookupItem item, int index) {
+        String field = "lines[" + index + "].sku";
+        if (item == null) {
+            throw new InvalidPurchaseOrderInputException(field, "존재하지 않는 부품 코드입니다.");
+        }
+        if (!item.active()) {
+            throw new InvalidPurchaseOrderInputException(field, "활성 부품만 주문할 수 있습니다.");
+        }
     }
 
     private static boolean hasValidSnapshot(LookupItem item) {

@@ -114,4 +114,48 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             @Param("endExclusive") LocalDateTime endExclusive,
             @Param("today") LocalDate today
     );
+    @Query(value = """
+        SELECT count(*) AS "confirmedCount",
+               count(*) FILTER (
+                   WHERE po.expected_arrival_date BETWEEN :today AND :dueThrough
+               ) AS "dueWithin7DaysCount",
+               count(*) FILTER (
+                   WHERE po.expected_arrival_date < :today
+               ) AS "delayedCount"
+        FROM purchase_orders po
+        WHERE po.status = 'CONFIRMED'
+        """, nativeQuery = true)
+    DashboardCounts findDashboardCounts(
+            @Param("today") LocalDate today,
+            @Param("dueThrough") LocalDate dueThrough
+    );
+
+    @Query(value = """
+        SELECT po.po_number AS "poNumber",
+               po.target_warehouse_code AS "targetWarehouseCode",
+               po.expected_arrival_date AS "expectedArrivalDate",
+               (array_agg(pol.name_snapshot ORDER BY pol.line_no))[1] AS "firstItemName",
+               count(pol.id) AS "lineCount"
+        FROM purchase_orders po
+        LEFT JOIN purchase_order_lines pol ON pol.po_id = po.id
+        WHERE po.status = 'CONFIRMED'
+          AND po.expected_arrival_date < :today
+        GROUP BY po.id, po.po_number, po.target_warehouse_code, po.expected_arrival_date
+        ORDER BY po.expected_arrival_date ASC, po.po_number ASC
+        """, nativeQuery = true)
+    List<DelayedDashboardOrderRow> findDelayedDashboardOrders(@Param("today") LocalDate today);
+
+    interface DashboardCounts {
+        long getConfirmedCount();
+        long getDueWithin7DaysCount();
+        long getDelayedCount();
+    }
+
+    interface DelayedDashboardOrderRow {
+        String getPoNumber();
+        String getTargetWarehouseCode();
+        LocalDate getExpectedArrivalDate();
+        String getFirstItemName();
+        long getLineCount();
+    }
 }

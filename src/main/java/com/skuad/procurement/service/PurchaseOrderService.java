@@ -1,5 +1,9 @@
 package com.skuad.procurement.service;
 
+import com.skuad.procurement.dto.PurchaseOrderDashboardResponse.DelayedOrder;
+import com.skuad.procurement.repository.PurchaseOrderRepository.DashboardCounts;
+import com.skuad.procurement.repository.PurchaseOrderRepository.DelayedDashboardOrderRow;
+
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient;
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient.WarehouseLookupUnavailableException;
 import com.skuad.procurement.client.inventory.InventoryWarehouseResponse;
@@ -404,6 +408,42 @@ public class PurchaseOrderService {
         LocalDateTime endExclusive = today.plusDays(1).atStartOfDay();
 
         return purchaseOrderRepository.findSummary(startInclusive, endExclusive, today);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PurchaseOrderDashboardResponse getPurchaseOrderDashboard() {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        DashboardCounts counts = purchaseOrderRepository.findDashboardCounts(today, today.plusDays(7));
+
+        List<DelayedOrder> delayedOrders = new ArrayList<>();
+        for (DelayedDashboardOrderRow row : purchaseOrderRepository.findDelayedDashboardOrders(today)) {
+            LocalDate expectedArrivalDate = row.getExpectedArrivalDate();
+            delayedOrders.add(new DelayedOrder(
+                    row.getPoNumber(),
+                    "PO",
+                    row.getTargetWarehouseCode(),
+                    expectedArrivalDate,
+                    formatDashboardItemSummary(row.getFirstItemName(), row.getLineCount()),
+                    ChronoUnit.DAYS.between(expectedArrivalDate, today)
+            ));
+        }
+
+        return new PurchaseOrderDashboardResponse(
+                counts.getConfirmedCount(),
+                counts.getDueWithin7DaysCount(),
+                counts.getDelayedCount(),
+                List.copyOf(delayedOrders)
+        );
+    }
+
+    private static String formatDashboardItemSummary(String firstItemName, long lineCount) {
+        if (lineCount == 0) {
+            return "품목 없음";
+        }
+        if (lineCount == 1) {
+            return firstItemName;
+        }
+        return firstItemName + " 외 " + (lineCount - 1) + "건";
     }
 
     private List<PurchaseOrderLine> applyDraftLines(

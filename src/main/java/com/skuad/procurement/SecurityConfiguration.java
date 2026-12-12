@@ -61,8 +61,11 @@ class SecurityConfiguration {
         var cancelPurchaseOrder =
                 PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/cancel");
         var purchaseOrderGroup = PathPatternRequestMatcher.pathPattern("/api/purchase-orders/**");
-        RequestMatcher unsupportedPurchaseOrderMethod = request ->
-                purchaseOrderGroup.matches(request) && isUnsupportedMethod(request, handlerMappings);
+        String dashboardPath = "/api/procurement/dashboard";
+        var dashboardRoute = PathPatternRequestMatcher.pathPattern(dashboardPath);
+        RequestMatcher unsupportedProcurementMethod = request ->
+                (purchaseOrderGroup.matches(request) || dashboardRoute.matches(request))
+                        && isUnsupportedMethod(request, handlerMappings);
 
         return http
                 .csrf(csrf -> csrf.ignoringRequestMatchers(
@@ -74,7 +77,7 @@ class SecurityConfiguration {
                         updatePurchaseOrder,
                         confirmPurchaseOrder,
                         cancelPurchaseOrder,
-                        unsupportedPurchaseOrderMethod))
+                        unsupportedProcurementMethod))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
@@ -92,7 +95,8 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/summary").access(hqAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders/{poNumber}").access(hqAccess)
-                        .requestMatchers(unsupportedPurchaseOrderMethod).access(hqAccess)
+                        .requestMatchers(HttpMethod.GET, dashboardPath).access(hqAccess)
+                        .requestMatchers(unsupportedProcurementMethod).access(hqAccess)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(unauthorized)

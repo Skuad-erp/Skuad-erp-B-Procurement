@@ -43,6 +43,10 @@ public class PurchaseOrderLine {
         this.orderedQuantity = orderedQuantity;
     }
 
+    public void receiveAll() {
+        this.receivedQuantity = this.orderedQuantity;
+    }
+
     @Builder
     private PurchaseOrderLine(
             Long poId,

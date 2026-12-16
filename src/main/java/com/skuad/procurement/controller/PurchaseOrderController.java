@@ -1,5 +1,6 @@
 package com.skuad.procurement.controller;
 
+import com.skuad.procurement.client.inventory.InventoryStockChangeRequest.Actor;
 import com.skuad.procurement.dto.*;
 import com.skuad.procurement.service.PurchaseOrderService;
 import jakarta.validation.Valid;
@@ -46,6 +47,16 @@ public class PurchaseOrderController {
         String confirmedBy = user.getSubject();
         PurchaseOrderDetailResponse response = purchaseOrderService.confirmDraft(poNumber, confirmedBy);
         return ApiResponse.success(response);
+    }
+
+    @PostMapping("/{poNumber}/receive")
+    public ApiResponse<PurchaseOrderDetailResponse> receivePurchaseOrder(
+            @PathVariable("poNumber") String poNumber,
+            @Valid @RequestBody PurchaseOrderReceiveRequest request,
+            @AuthenticationPrincipal Jwt user
+    ) {
+        Actor actor = new Actor(user.getSubject(), user.getClaimAsString("name"));
+        return ApiResponse.success(purchaseOrderService.receivePurchaseOrder(poNumber, request, actor));
     }
 
     @PostMapping("/{poNumber}/cancel")

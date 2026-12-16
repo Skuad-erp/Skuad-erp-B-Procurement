@@ -4,6 +4,13 @@ import com.skuad.procurement.dto.PurchaseOrderDashboardResponse.DelayedOrder;
 import com.skuad.procurement.repository.PurchaseOrderRepository.DashboardCounts;
 import com.skuad.procurement.repository.PurchaseOrderRepository.DelayedDashboardOrderRow;
 
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient;
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeRejectedException;
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeUnavailableException;
+import com.skuad.procurement.client.inventory.InventoryStockChangeRequest;
+import com.skuad.procurement.client.inventory.InventoryStockChangeResponse;
+import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse;
+import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse.Status;
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient;
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient.WarehouseLookupUnavailableException;
 import com.skuad.procurement.client.inventory.InventoryWarehouseResponse;
@@ -21,6 +28,7 @@ import com.skuad.procurement.exception.PurchaseOrderStatusConflictException;
 import com.skuad.procurement.exception.PurchaseOrderVersionConflictException;
 import com.skuad.procurement.repository.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,6 +36,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -41,13 +50,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 @Service
 @Profile("postgres")
 @RequiredArgsConstructor
+@Slf4j
 public class PurchaseOrderService {
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
@@ -61,8 +74,11 @@ public class PurchaseOrderService {
     private final PurchaseOrderLineRepository purchaseOrderLineRepository;
     private final VendorRepository vendorRepository;
     private final Optional<InventoryWarehouseClient> inventoryWarehouseClient;
+    private final Optional<InventoryStockChangeClient> inventoryStockChangeClient;
     private final Optional<ItemLookupClient> itemLookupClient;
     private final PlatformTransactionManager transactionManager;
+    private final JsonMapper jsonMapper;
+    private final Set<String> activeReceiptOrders = ConcurrentHashMap.newKeySet();
 
     public PurchaseOrderCreateResponse createDraft(PurchaseOrderCreateRequest request, String createdBy) {
         LocalDateTime createdAt = LocalDateTime.now(SEOUL_ZONE);
@@ -217,6 +233,316 @@ public class PurchaseOrderService {
             throw new InvalidPurchaseOrderInputException("expectedArrivalDate", "도착 예정일을 입력해 주세요.");
         }
         validateDraftExpectedArrivalDate(expectedArrivalDate, today);
+    }
+
+    public PurchaseOrderDetailResponse receivePurchaseOrder(
+            String poNumber,
+            PurchaseOrderReceiveRequest request,
+            InventoryStockChangeRequest.Actor actor
+    ) {
+        InventoryStockChangeClient client = inventoryStockChangeClient.orElseThrow(
+                () -> new StockChangeUnavailableException("Inventory 입고 연동 설정을 확인해 주세요."));
+
+        if (!activeReceiptOrders.add(poNumber)) {
+            throw new PurchaseOrderStatusConflictException("이미 입고 처리 중인 구매 주문입니다.");
+        }
+
+        try {
+            PreparedReceipt prepared = prepareReceipt(poNumber, request, actor);
+            InventoryStockChangeRequest firstRequest =
+                    jsonMapper.readValue(prepared.requestJson(), InventoryStockChangeRequest.class);
+
+            try {
+                return applyPreparedReceipt(client, prepared, firstRequest);
+            } catch (StockChangeRejectedException rejection) {
+                if (rejection.getHttpStatus() == 422
+                        && "STOCK_CHANGE_KEY_MISMATCH".equals(rejection.getError().code())) {
+                    checkConflictingReceipt(client, firstRequest);
+                    throw rejection;
+                }
+                if (isConfirmedReceiptRejection(rejection)) {
+                    throw rejection;
+                }
+                throw new StockChangeUnavailableException("Inventory 입고 결과를 확인할 수 없습니다.", rejection);
+            }
+        } finally {
+            activeReceiptOrders.remove(poNumber);
+        }
+    }
+
+    private PurchaseOrderDetailResponse applyPreparedReceipt(
+            InventoryStockChangeClient client,
+            PreparedReceipt prepared,
+            InventoryStockChangeRequest firstRequest
+    ) {
+        if (prepared.alreadyPending()) {
+            InventoryStockChangeResultResponse previous =
+                    client.findResult(firstRequest.orderNo(), firstRequest.changeType());
+            if (previous.status() == Status.APPLIED) {
+                return finishRecoveredReceipt(client, prepared.requestJson(), firstRequest, previous.result());
+            }
+        }
+
+        // 토큰을 먼저 받고, Inventory에 보내기 직전에 최초 요청을 커밋한다.
+        Supplier<InventoryStockChangeResponse> change = client.prepareChange(prepared.requestJson());
+        if (!prepared.alreadyPending()) {
+            startReceipt(firstRequest.orderNo(), prepared.requestJson());
+        }
+
+        InventoryStockChangeResponse result;
+        try {
+            result = change.get();
+        } catch (StockChangeRejectedException rejection) {
+            // 이전 요청이 전송 중일 수 있으므로 최초 호출의 확정 거절만 진행 정보를 비운다.
+            if (!prepared.alreadyPending() && isConfirmedReceiptRejection(rejection)) {
+                discardRejectedReceipt(firstRequest);
+            }
+            throw rejection;
+        } catch (StockChangeUnavailableException failure) {
+            InventoryStockChangeResultResponse lookup =
+                    client.findResult(firstRequest.orderNo(), firstRequest.changeType());
+            if (lookup.status() == Status.APPLIED) {
+                return finishRecoveredReceipt(client, prepared.requestJson(), firstRequest, lookup.result());
+            }
+            throw failure;
+        }
+
+        return finishReceipt(firstRequest, result);
+    }
+
+    private PurchaseOrderDetailResponse finishRecoveredReceipt(
+            InventoryStockChangeClient client,
+            String requestJson,
+            InventoryStockChangeRequest firstRequest,
+            InventoryStockChangeResponse result
+    ) {
+        validateReceiptResult(firstRequest, result);
+        // 결과 조회에는 실행자가 없으므로 최초 본문 전체가 일치해야 복구를 확정한다.
+        InventoryStockChangeResponse replay = client.change(requestJson);
+        validateReceiptResult(firstRequest, replay);
+        if (!Boolean.TRUE.equals(replay.replayed())) {
+            throw new StockChangeUnavailableException("Inventory 최초 입고 처리를 확인할 수 없습니다.");
+        }
+        return finishReceipt(firstRequest, result);
+    }
+
+    private void checkConflictingReceipt(
+            InventoryStockChangeClient client,
+            InventoryStockChangeRequest firstRequest
+    ) {
+        // 동일한 최초 본문에 대한 422는 결과 조회 응답만으로 실행자까지 일치함을 증명할 수 없다.
+        try {
+            InventoryStockChangeResultResponse lookup =
+                    client.findResult(firstRequest.orderNo(), firstRequest.changeType());
+            log.warn("Inventory 입고 본문 충돌. 주문번호={}, 결과 조회={}", firstRequest.orderNo(), lookup.status());
+        } catch (StockChangeUnavailableException exception) {
+            log.warn("Inventory 입고 본문 충돌 후 결과 조회 실패. 주문번호={}", firstRequest.orderNo());
+        }
+    }
+
+    private static boolean isConfirmedReceiptRejection(StockChangeRejectedException rejection) {
+        String code = rejection.getError().code();
+        return switch (rejection.getHttpStatus()) {
+            case 400 -> switch (code) {
+                case "WAREHOUSE_INACTIVE", "WAREHOUSE_TYPE_MISMATCH", "VALIDATION_ERROR" -> true;
+                default -> false;
+            };
+            case 404 -> "WAREHOUSE_NOT_FOUND".equals(code) || "ITEM_NOT_FOUND".equals(code);
+            default -> false;
+        };
+    }
+
+    private void startReceipt(String poNumber, String requestJson) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            order.startReceipt(requestJson);
+        });
+    }
+
+    private void discardRejectedReceipt(InventoryStockChangeRequest firstRequest) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(firstRequest.orderNo())
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            requireSameReceiptRequest(order, firstRequest);
+            order.discardReceipt();
+        });
+    }
+
+    private PreparedReceipt prepareReceipt(
+            String poNumber,
+            PurchaseOrderReceiveRequest request,
+            InventoryStockChangeRequest.Actor actor
+    ) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+
+            if (order.getStatus() != PurchaseOrderStatus.CONFIRMED) {
+                throw new PurchaseOrderStatusConflictException("확정 상태의 구매 주문만 입고할 수 있습니다.");
+            }
+
+            List<PurchaseOrderLine> orderLines =
+                    purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+            validateReceiptRequest(request, orderLines, LocalDate.now(SEOUL_ZONE));
+
+            if (order.getInventoryChangeType() != null) {
+                String requestJson = order.getInventoryRequest();
+                InventoryStockChangeRequest firstRequest =
+                        jsonMapper.readValue(requestJson, InventoryStockChangeRequest.class);
+                if (!request.receivedDate().equals(firstRequest.businessDate())) {
+                    throw new PurchaseOrderStatusConflictException(
+                            "최초 입고일(%s)과 같은 날짜를 입력해 주세요.".formatted(firstRequest.businessDate()));
+                }
+                return new PreparedReceipt(requestJson, true);
+            }
+
+            List<InventoryStockChangeRequest.Line> stockLines = new ArrayList<>(orderLines.size());
+            for (int index = 0; index < orderLines.size(); index++) {
+                PurchaseOrderLine line = orderLines.get(index);
+                stockLines.add(new InventoryStockChangeRequest.Line(
+                        index + 1, line.getSku(), line.getOrderedQuantity()));
+            }
+
+            InventoryStockChangeRequest stockRequest = new InventoryStockChangeRequest(
+                    PurchaseOrder.RECEIPT_CHANGE_TYPE,
+                    order.getPoNumber(),
+                    order.getTargetWarehouseCode(),
+                    null,
+                    request.receivedDate(),
+                    actor,
+                    stockLines
+            );
+            return new PreparedReceipt(jsonMapper.writeValueAsString(stockRequest), false);
+        });
+    }
+
+    private record PreparedReceipt(String requestJson, boolean alreadyPending) {
+    }
+
+    private PurchaseOrderDetailResponse finishReceipt(
+            InventoryStockChangeRequest firstRequest,
+            InventoryStockChangeResponse result
+    ) {
+        validateReceiptResult(firstRequest, result);
+
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        return transaction.execute(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(firstRequest.orderNo())
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+
+            if (order.getStatus() == PurchaseOrderStatus.RECEIVED) {
+                return loadOrderDetail(order);
+            }
+
+            requireSameReceiptRequest(order, firstRequest);
+
+            List<PurchaseOrderLine> orderLines =
+                    purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
+            if (orderLines.size() != firstRequest.lines().size()) {
+                throw new PurchaseOrderStatusConflictException("입고 요청과 주문 품목이 일치하지 않습니다.");
+            }
+
+            for (int index = 0; index < orderLines.size(); index++) {
+                PurchaseOrderLine orderLine = orderLines.get(index);
+                InventoryStockChangeRequest.Line requestedLine = firstRequest.lines().get(index);
+                if (!requestedLine.sku().equals(orderLine.getSku())
+                        || requestedLine.quantity() != orderLine.getOrderedQuantity()) {
+                    throw new PurchaseOrderStatusConflictException("입고 요청과 주문 품목이 일치하지 않습니다.");
+                }
+                orderLine.receiveAll();
+            }
+
+            LocalDateTime processedAt = result.processedAt().atZoneSameInstant(SEOUL_ZONE).toLocalDateTime();
+            order.completeReceipt(firstRequest.actor().employeeNumber(), firstRequest.businessDate(), processedAt);
+            return loadOrderDetail(order);
+        });
+    }
+
+    private void requireSameReceiptRequest(PurchaseOrder order, InventoryStockChangeRequest firstRequest) {
+        String pendingRequestJson = order.getInventoryRequest();
+        if (order.getStatus() != PurchaseOrderStatus.CONFIRMED
+                || !PurchaseOrder.RECEIPT_CHANGE_TYPE.equals(order.getInventoryChangeType())
+                || pendingRequestJson == null
+                || !firstRequest.equals(jsonMapper.readValue(pendingRequestJson, InventoryStockChangeRequest.class))) {
+            throw new PurchaseOrderStatusConflictException("입고 진행 정보가 변경되었습니다.");
+        }
+    }
+
+    private static void validateReceiptResult(
+            InventoryStockChangeRequest firstRequest,
+            InventoryStockChangeResponse result
+    ) {
+        if (result == null
+                || !firstRequest.changeType().equals(result.changeType())
+                || !firstRequest.orderNo().equals(result.orderNo())
+                || !firstRequest.warehouseCode().equals(result.warehouseCode())
+                || !Objects.equals(firstRequest.destinationWarehouseCode(), result.destinationWarehouseCode())
+                || !firstRequest.businessDate().equals(result.businessDate())
+                || result.processedAt() == null
+                || result.lines() == null
+                || firstRequest.lines().size() != result.lines().size()) {
+            throw new StockChangeUnavailableException("Inventory 입고 결과가 최초 요청과 일치하지 않습니다.");
+        }
+
+        for (int index = 0; index < firstRequest.lines().size(); index++) {
+            InventoryStockChangeRequest.Line requested = firstRequest.lines().get(index);
+            InventoryStockChangeResponse.LineResult applied = result.lines().get(index);
+            if (applied == null
+                    || requested.lineNo() != applied.lineNo()
+                    || !requested.sku().equals(applied.sku())
+                    || requested.quantity() != applied.quantity()) {
+                throw new StockChangeUnavailableException("Inventory 입고 품목이 최초 요청과 일치하지 않습니다.");
+            }
+        }
+    }
+
+    private static void validateReceiptRequest(
+            PurchaseOrderReceiveRequest request,
+            List<PurchaseOrderLine> orderLines,
+            LocalDate today
+    ) {
+        LocalDate receivedDate = request.receivedDate();
+        if (receivedDate == null || receivedDate.isAfter(today)) {
+            throw new InvalidPurchaseOrderInputException(
+                    "receivedDate", "실제 입고일은 오늘 또는 이전 날짜로 입력해 주세요.");
+        }
+
+        List<PurchaseOrderReceiveRequest.Line> receivedLines = request.lines();
+        if (receivedLines == null || receivedLines.isEmpty() || orderLines.isEmpty()) {
+            throw new InvalidPurchaseOrderInputException("lines", "입고할 주문 품목을 모두 입력해 주세요.");
+        }
+
+        Map<Integer, Integer> orderedQuantitiesByLineNo = new HashMap<>();
+        for (PurchaseOrderLine orderLine : orderLines) {
+            orderedQuantitiesByLineNo.put(orderLine.getLineNo(), orderLine.getOrderedQuantity());
+        }
+
+        Set<Integer> receivedLineNumbers = new HashSet<>();
+        for (int index = 0; index < receivedLines.size(); index++) {
+            PurchaseOrderReceiveRequest.Line receivedLine = receivedLines.get(index);
+            String field = "lines[" + index + "]";
+            Integer lineNo = receivedLine.lineNo();
+
+            Integer orderedQuantity = orderedQuantitiesByLineNo.get(lineNo);
+            if (orderedQuantity == null) {
+                throw new InvalidPurchaseOrderInputException(field + ".lineNo", "주문에 없는 품목 줄입니다.");
+            }
+            if (!receivedLineNumbers.add(lineNo)) {
+                throw new InvalidPurchaseOrderInputException(field + ".lineNo", "같은 품목 줄을 두 번 입력할 수 없습니다.");
+            }
+            if (!orderedQuantity.equals(receivedLine.receivedQuantity())) {
+                throw new InvalidPurchaseOrderInputException(
+                        field + ".receivedQuantity", "실입고 수량은 주문 수량과 같아야 합니다.");
+            }
+        }
+
+        if (receivedLineNumbers.size() != orderedQuantitiesByLineNo.size()) {
+            throw new InvalidPurchaseOrderInputException("lines", "입고할 주문 품목을 모두 입력해 주세요.");
+        }
     }
 
     private record ConfirmationSnapshot(long version, String targetWarehouseCode, List<String> skus) {

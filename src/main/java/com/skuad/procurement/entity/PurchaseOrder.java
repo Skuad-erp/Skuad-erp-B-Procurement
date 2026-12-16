@@ -3,6 +3,8 @@ package com.skuad.procurement.entity;
 import com.skuad.procurement.exception.PurchaseOrderStatusConflictException;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -12,6 +14,8 @@ import java.time.LocalDateTime;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PurchaseOrder {
+
+    public static final String RECEIPT_CHANGE_TYPE = "PO_RECEIVE";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -66,6 +70,10 @@ public class PurchaseOrder {
     @Column(name = "inventory_change_type", length = 20)
     private String inventoryChangeType;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "inventory_request", columnDefinition = "jsonb")
+    private String inventoryRequest;
+
     @Column(length = 500)
     private String note;
 
@@ -93,6 +101,42 @@ public class PurchaseOrder {
         this.confirmedAt = confirmedAt;
         this.confirmedDate = confirmedAt.toLocalDate();
         this.version++;
+    }
+
+    public void startReceipt(String requestJson) {
+        if (this.status != PurchaseOrderStatus.CONFIRMED || this.inventoryChangeType != null) {
+            throw new PurchaseOrderStatusConflictException("새 입고 요청을 시작할 수 없는 주문입니다.");
+        }
+
+        this.inventoryChangeType = RECEIPT_CHANGE_TYPE;
+        this.inventoryRequest = requestJson;
+    }
+
+    public void completeReceipt(String receivedBy, LocalDate receivedDate, LocalDateTime receivedAt) {
+        if (this.status != PurchaseOrderStatus.CONFIRMED
+                || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)) {
+            throw new PurchaseOrderStatusConflictException("진행 중인 입고 요청만 완료할 수 있습니다.");
+        }
+
+        this.receivedBy = receivedBy;
+        this.receivedDate = receivedDate;
+        this.receivedAt = receivedAt;
+        this.status = PurchaseOrderStatus.RECEIVED;
+        this.version++;
+        clearReceiptProgress();
+    }
+
+    public void discardReceipt() {
+        if (this.status != PurchaseOrderStatus.CONFIRMED
+                || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)) {
+            throw new PurchaseOrderStatusConflictException("진행 중인 입고 요청만 해제할 수 있습니다.");
+        }
+        clearReceiptProgress();
+    }
+
+    private void clearReceiptProgress() {
+        this.inventoryChangeType = null;
+        this.inventoryRequest = null;
     }
 
     public void cancel() {

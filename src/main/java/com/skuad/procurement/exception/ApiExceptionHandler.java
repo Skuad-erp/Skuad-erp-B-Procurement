@@ -1,5 +1,7 @@
 package com.skuad.procurement.exception;
 
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeRejectedException;
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeUnavailableException;
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient.WarehouseLookupUnavailableException;
 import com.skuad.procurement.client.item.ItemLookupClient.ItemLookupUnavailableException;
 import com.skuad.procurement.dto.ApiResponse;
@@ -80,6 +82,18 @@ public class ApiExceptionHandler {
     @ExceptionHandler(WarehouseLookupUnavailableException.class)
     public ResponseEntity<ApiResponse<Void>> handleWarehouseLookupUnavailable() {
         return dependencyUnavailable("inventory", "납품 창고 정보를 확인할 수 없습니다.");
+    }
+
+    @ExceptionHandler(StockChangeRejectedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleStockChangeRejected(StockChangeRejectedException exception) {
+        ApiResponse.ErrorBody error = exception.getError();
+        return ResponseEntity.status(exception.getHttpStatus())
+                .body(ApiResponse.failure(error.code(), error.message(), error.details()));
+    }
+
+    @ExceptionHandler(StockChangeUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleStockChangeUnavailable() {
+        return dependencyUnavailable("inventory", "입고 재고 반영 결과를 확인할 수 없습니다.");
     }
 
     @ExceptionHandler(ItemLookupUnavailableException.class)

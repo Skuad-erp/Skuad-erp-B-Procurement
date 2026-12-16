@@ -58,6 +58,8 @@ class SecurityConfiguration {
                 PathPatternRequestMatcher.pathPattern(HttpMethod.PATCH, "/api/purchase-orders/{poNumber}");
         var confirmPurchaseOrder =
                 PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/confirm");
+        var receivePurchaseOrder =
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/receive");
         var cancelPurchaseOrder =
                 PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/purchase-orders/{poNumber}/cancel");
         var purchaseOrderGroup = PathPatternRequestMatcher.pathPattern("/api/purchase-orders/**");
@@ -76,6 +78,7 @@ class SecurityConfiguration {
                         createPurchaseOrder,
                         updatePurchaseOrder,
                         confirmPurchaseOrder,
+                        receivePurchaseOrder,
                         cancelPurchaseOrder,
                         unsupportedProcurementMethod))
                 .sessionManagement(session -> session
@@ -89,7 +92,8 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}").access(hqManagementAccess)
                         .requestMatchers(HttpMethod.PATCH, "/api/vendors/{vendorCode}/activation")
                         .access(hqManagementAccess)
-                        .requestMatchers(createPurchaseOrder, updatePurchaseOrder, confirmPurchaseOrder)
+                        .requestMatchers(
+                                createPurchaseOrder, updatePurchaseOrder, confirmPurchaseOrder, receivePurchaseOrder)
                         .access(hqAccess)
                         .requestMatchers(cancelPurchaseOrder).access(hqManagementAccess)
                         .requestMatchers(HttpMethod.GET, "/api/purchase-orders").access(hqAccess)

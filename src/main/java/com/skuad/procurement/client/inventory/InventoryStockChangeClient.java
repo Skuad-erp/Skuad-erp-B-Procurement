@@ -18,6 +18,7 @@ import org.springframework.web.client.RestClientException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.function.Supplier;
 
 @Component
 @Profile("service-auth")
@@ -44,13 +45,26 @@ public class InventoryStockChangeClient {
     }
 
     public InventoryStockChangeResponse change(String requestJson) {
+        return prepareChange(requestJson).get();
+    }
+
+    public Supplier<InventoryStockChangeResponse> prepareChange(String requestJson) {
         try {
-            return serviceClient.exchange(
+            Supplier<InventoryStockChangeResponse> exchange = serviceClient.prepareExchange(
                     client -> client.post()
                             .uri(STOCK_CHANGES)
                             .contentType(MediaType.APPLICATION_JSON)
                             .body(requestJson.getBytes(StandardCharsets.UTF_8)),
                     (request, response) -> readChangeResponse(response));
+            return () -> sendChange(exchange);
+        } catch (OAuth2AuthorizationException | RestClientException | IllegalArgumentException e) {
+            throw new StockChangeUnavailableException("Inventory 서비스 토큰을 발급받을 수 없습니다.", e);
+        }
+    }
+
+    private InventoryStockChangeResponse sendChange(Supplier<InventoryStockChangeResponse> exchange) {
+        try {
+            return exchange.get();
         } catch (OAuth2AuthorizationException | RestClientException | IllegalArgumentException e) {
             throw new StockChangeUnavailableException("Inventory 재고 변경 결과를 확인할 수 없습니다.", e);
         }

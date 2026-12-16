@@ -54,6 +54,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 @Service
@@ -282,9 +283,15 @@ public class PurchaseOrderService {
             }
         }
 
+        // 토큰을 먼저 받고, Inventory에 보내기 직전에 최초 요청을 커밋한다.
+        Supplier<InventoryStockChangeResponse> change = client.prepareChange(prepared.requestJson());
+        if (!prepared.alreadyPending()) {
+            startReceipt(firstRequest.orderNo(), prepared.requestJson());
+        }
+
         InventoryStockChangeResponse result;
         try {
-            result = client.change(prepared.requestJson());
+            result = change.get();
         } catch (StockChangeRejectedException rejection) {
             // 이전 요청이 전송 중일 수 있으므로 최초 호출의 확정 거절만 진행 정보를 비운다.
             if (!prepared.alreadyPending() && isConfirmedReceiptRejection(rejection)) {
@@ -345,6 +352,15 @@ public class PurchaseOrderService {
         };
     }
 
+    private void startReceipt(String poNumber, String requestJson) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(poNumber)
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            order.startReceipt(requestJson);
+        });
+    }
+
     private void discardRejectedReceipt(InventoryStockChangeRequest firstRequest) {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.executeWithoutResult(status -> {
@@ -400,10 +416,7 @@ public class PurchaseOrderService {
                     actor,
                     stockLines
             );
-            String requestJson = jsonMapper.writeValueAsString(stockRequest);
-            order.startReceipt(requestJson);
-
-            return new PreparedReceipt(requestJson, false);
+            return new PreparedReceipt(jsonMapper.writeValueAsString(stockRequest), false);
         });
     }
 

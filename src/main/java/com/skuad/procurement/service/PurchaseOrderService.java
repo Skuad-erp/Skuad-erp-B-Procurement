@@ -369,13 +369,20 @@ public class PurchaseOrderService {
                 throw new PurchaseOrderStatusConflictException("확정 상태의 구매 주문만 입고할 수 있습니다.");
             }
 
-            if (order.getInventoryChangeType() != null) {
-                return new PreparedReceipt(order.getInventoryRequest(), true);
-            }
-
             List<PurchaseOrderLine> orderLines =
                     purchaseOrderLineRepository.findAllByPoIdOrderByLineNoAsc(order.getId());
-            validateNewReceipt(request, orderLines, LocalDate.now(SEOUL_ZONE));
+            validateReceiptRequest(request, orderLines, LocalDate.now(SEOUL_ZONE));
+
+            if (order.getInventoryChangeType() != null) {
+                String requestJson = order.getInventoryRequest();
+                InventoryStockChangeRequest firstRequest =
+                        jsonMapper.readValue(requestJson, InventoryStockChangeRequest.class);
+                if (!request.receivedDate().equals(firstRequest.businessDate())) {
+                    throw new PurchaseOrderStatusConflictException(
+                            "최초 입고일(%s)과 같은 날짜를 입력해 주세요.".formatted(firstRequest.businessDate()));
+                }
+                return new PreparedReceipt(requestJson, true);
+            }
 
             List<InventoryStockChangeRequest.Line> stockLines = new ArrayList<>(orderLines.size());
             for (int index = 0; index < orderLines.size(); index++) {
@@ -480,7 +487,7 @@ public class PurchaseOrderService {
         }
     }
 
-    private static void validateNewReceipt(
+    private static void validateReceiptRequest(
             PurchaseOrderReceiveRequest request,
             List<PurchaseOrderLine> orderLines,
             LocalDate today

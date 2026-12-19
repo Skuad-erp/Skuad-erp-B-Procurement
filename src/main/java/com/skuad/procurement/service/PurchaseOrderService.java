@@ -64,7 +64,8 @@ import java.util.regex.Pattern;
 public class PurchaseOrderService {
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
-    private static final int DEFAULT_LOOKBACK_DAYS = 90;
+    private static final int DEFAULT_LIST_PERIOD_DAYS = 90;
+    private static final int MAX_LIST_PERIOD_DAYS = 365;
     private static final Pattern SKU_PATTERN = Pattern.compile("[A-Z0-9-]{1,50}");
 
     private static final LocalDate MIN_LIST_DATE = LocalDate.of(1, 1, 1);
@@ -798,7 +799,7 @@ public class PurchaseOrderService {
         LocalDate endDate = request.endDate() == null ? today : request.endDate();
         LocalDate startDate = request.startDate();
         if (startDate == null) {
-            startDate = endDate.minusDays(DEFAULT_LOOKBACK_DAYS);
+            startDate = endDate.minusDays(DEFAULT_LIST_PERIOD_DAYS - 1);
             if (startDate.isBefore(MIN_LIST_DATE)) {
                 startDate = MIN_LIST_DATE;
             }
@@ -808,7 +809,7 @@ public class PurchaseOrderService {
         if (startDate.isAfter(endDate)) {
             throw new InvalidPurchaseOrderDateRangeException(dateRangeField, "시작일은 종료일보다 늦을 수 없습니다.");
         }
-        if (ChronoUnit.DAYS.between(startDate, endDate) > 365) {
+        if (ChronoUnit.DAYS.between(startDate, endDate) + 1 > MAX_LIST_PERIOD_DAYS) {
             throw new InvalidPurchaseOrderDateRangeException(dateRangeField, "조회 기간은 최대 365일입니다.");
         }
 
@@ -867,7 +868,7 @@ public class PurchaseOrderService {
     @Transactional(readOnly = true)
     public PurchaseOrderSummaryResponse getPurchaseOrderSummary() {
         LocalDate today = LocalDate.now(SEOUL_ZONE);
-        LocalDateTime startInclusive = today.minusDays(DEFAULT_LOOKBACK_DAYS).atStartOfDay();
+        LocalDateTime startInclusive = today.minusDays(DEFAULT_LIST_PERIOD_DAYS - 1).atStartOfDay();
         LocalDateTime endExclusive = today.plusDays(1).atStartOfDay();
 
         return purchaseOrderRepository.findSummary(startInclusive, endExclusive, today);

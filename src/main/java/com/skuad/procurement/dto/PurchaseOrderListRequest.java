@@ -19,6 +19,7 @@ public record PurchaseOrderListRequest(
         String keyword,
         List<@NotNull PurchaseOrderStatus> statuses,
         String vendorCode,
+        Boolean delayed,
 
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
         LocalDate startDate,
@@ -36,6 +37,7 @@ public record PurchaseOrderListRequest(
     public PurchaseOrderListRequest {
         page = page == null ? 1 : page;
         size = size == null ? "20" : size;
+        delayed = Boolean.TRUE.equals(delayed);
         sort = sort == null ? "createdAt" : sort;
         direction = direction == null ? "desc" : direction;
     }

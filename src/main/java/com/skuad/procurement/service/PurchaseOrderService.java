@@ -691,7 +691,7 @@ public class PurchaseOrderService {
         long offset = (request.page() - 1L) * pageSize;
 
         long totalCount = purchaseOrderRepository.countListRows(
-                startInclusive, endExclusive, statuses, vendorCode, keyword);
+                startInclusive, endExclusive, statuses, vendorCode, keyword, request.delayed(), today);
         int totalPages = Math.toIntExact(totalCount / pageSize + (totalCount % pageSize == 0 ? 0 : 1));
 
         if (offset >= totalCount) {
@@ -699,7 +699,7 @@ public class PurchaseOrderService {
         }
 
         List<PurchaseOrderListRow> rows = purchaseOrderRepository.findListRows(
-                startInclusive, endExclusive, statuses, vendorCode, keyword,
+                startInclusive, endExclusive, statuses, vendorCode, keyword, request.delayed(), today,
                 request.sort(), request.direction(), pageSize, offset);
 
         List<PurchaseOrderListItemResponse> items = new ArrayList<>();

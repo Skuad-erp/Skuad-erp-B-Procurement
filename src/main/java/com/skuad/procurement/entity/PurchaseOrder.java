@@ -74,6 +74,12 @@ public class PurchaseOrder {
     @Column(name = "inventory_request", columnDefinition = "jsonb")
     private String inventoryRequest;
 
+    @Column(name = "receipt_retry_started", nullable = false)
+    private boolean receiptRetryStarted;
+
+    @Column(name = "receipt_cancellation_pending", nullable = false)
+    private boolean receiptCancellationPending;
+
     @Column(length = 500)
     private String note;
 
@@ -126,17 +132,43 @@ public class PurchaseOrder {
         clearReceiptProgress();
     }
 
+    public void markReceiptRetryStarted() {
+        this.receiptRetryStarted = true;
+    }
+
     public void discardReceipt() {
         if (this.status != PurchaseOrderStatus.CONFIRMED
                 || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)) {
             throw new PurchaseOrderStatusConflictException("진행 중인 입고 요청만 해제할 수 있습니다.");
         }
+        if (this.receiptCancellationPending) {
+            throw new PurchaseOrderStatusConflictException("입고 미반영 확정이 진행 중인 구매 주문입니다.");
+        }
         clearReceiptProgress();
+    }
+
+    public void startReceiptCancellation() {
+        if (this.status != PurchaseOrderStatus.CONFIRMED
+                || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)
+                || this.inventoryRequest == null) {
+            throw new PurchaseOrderStatusConflictException("입고 결과를 확인 중인 확정 주문만 처리할 수 있습니다.");
+        }
+        this.receiptCancellationPending = true;
+    }
+
+    public void cancelVoidedReceipt() {
+        if (!this.receiptCancellationPending) {
+            throw new PurchaseOrderStatusConflictException("입고 미반영 확정이 진행 중인 주문만 취소할 수 있습니다.");
+        }
+        clearReceiptProgress();
+        cancel();
     }
 
     private void clearReceiptProgress() {
         this.inventoryChangeType = null;
         this.inventoryRequest = null;
+        this.receiptRetryStarted = false;
+        this.receiptCancellationPending = false;
     }
 
     public void cancel() {

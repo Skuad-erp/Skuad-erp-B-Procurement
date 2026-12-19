@@ -298,17 +298,31 @@ public class PurchaseOrderService {
         try {
             result = change.get();
         } catch (StockChangeRejectedException rejection) {
-            // 이전 요청이 전송 중일 수 있으므로 최초 호출의 확정 거절만 진행 정보를 비운다.
-            if (!prepared.alreadyPending() && isConfirmedReceiptRejection(rejection)) {
-                discardRejectedReceipt(firstRequest);
+            if (isConfirmedReceiptRejection(rejection)) {
+                if (prepared.alreadyPending()) {
+                    // 재전송 거절로는 먼저 보낸 요청까지 끝났는지 확인할 수 없다.
+                    recordUnresolvedReceiptRetry(firstRequest);
+                } else {
+                    discardRejectedReceipt(firstRequest);
+                }
             }
             throw rejection;
         } catch (StockChangeUnavailableException failure) {
-            InventoryStockChangeResultResponse lookup =
-                    client.findResult(firstRequest.orderNo(), firstRequest.changeType());
+            InventoryStockChangeResultResponse lookup;
+            try {
+                lookup = client.findResult(firstRequest.orderNo(), firstRequest.changeType());
+            } catch (StockChangeUnavailableException lookupFailure) {
+                if (prepared.alreadyPending()) {
+                    recordUnresolvedReceiptRetry(firstRequest);
+                }
+                throw lookupFailure;
+            }
             requireReceiptNotVoided(lookup);
             if (lookup.status() == Status.APPLIED) {
                 return finishRecoveredReceipt(client, prepared.requestJson(), firstRequest, lookup.result());
+            }
+            if (prepared.alreadyPending()) {
+                recordUnresolvedReceiptRetry(firstRequest);
             }
             throw failure;
         }
@@ -399,6 +413,19 @@ public class PurchaseOrderService {
             requireReceiptCancellationNotPending(order);
             // 먼저 보낸 입고가 거절되더라도 이미 시작한 재시도의 진행 정보를 지우면 안 된다.
             order.markReceiptRetryStarted();
+        });
+    }
+
+    private void recordUnresolvedReceiptRetry(InventoryStockChangeRequest firstRequest) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(status -> {
+            PurchaseOrder order = purchaseOrderRepository.findForUpdateByPoNumber(firstRequest.orderNo())
+                    .orElseThrow(PurchaseOrderNotFoundException::new);
+            if (order.getStatus() == PurchaseOrderStatus.RECEIVED || order.getStatus() == PurchaseOrderStatus.CANCELED) {
+                return;
+            }
+            requireSameReceiptRequest(order, firstRequest);
+            order.markReceiptRetryUnresolved();
         });
     }
 
@@ -630,7 +657,10 @@ public class PurchaseOrderService {
 
             InventoryStockChangeClient client = requireStockChangeClient();
             InventoryStockChangeRequest firstRequest = prepared.firstRequest();
-            InventoryStockChangeResultResponse result = client.voidChange(poNumber, firstRequest.changeType());
+            InventoryStockChangeResultResponse result = client.findResult(poNumber, firstRequest.changeType());
+            if (result.status() == Status.NOT_APPLIED) {
+                result = client.voidChange(poNumber, firstRequest.changeType());
+            }
             if (result.status() == Status.APPLIED) {
                 try {
                     finishRecoveredReceipt(client, prepared.requestJson(), firstRequest, result.result());

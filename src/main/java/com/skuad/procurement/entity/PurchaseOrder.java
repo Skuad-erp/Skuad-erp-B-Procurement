@@ -77,6 +77,9 @@ public class PurchaseOrder {
     @Column(name = "receipt_retry_started", nullable = false)
     private boolean receiptRetryStarted;
 
+    @Column(name = "receipt_retry_unresolved", nullable = false)
+    private boolean receiptRetryUnresolved;
+
     @Column(name = "receipt_cancellation_pending", nullable = false)
     private boolean receiptCancellationPending;
 
@@ -136,6 +139,10 @@ public class PurchaseOrder {
         this.receiptRetryStarted = true;
     }
 
+    public void markReceiptRetryUnresolved() {
+        this.receiptRetryUnresolved = true;
+    }
+
     public void discardReceipt() {
         if (this.status != PurchaseOrderStatus.CONFIRMED
                 || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)) {
@@ -153,6 +160,9 @@ public class PurchaseOrder {
                 || this.inventoryRequest == null) {
             throw new PurchaseOrderStatusConflictException("입고 결과를 확인 중인 확정 주문만 처리할 수 있습니다.");
         }
+        if (!this.receiptRetryUnresolved) {
+            throw new PurchaseOrderStatusConflictException("입고 결과를 확인 중입니다. 먼저 입고 처리를 다시 시도해 주세요.");
+        }
         this.receiptCancellationPending = true;
     }
 
@@ -168,6 +178,7 @@ public class PurchaseOrder {
         this.inventoryChangeType = null;
         this.inventoryRequest = null;
         this.receiptRetryStarted = false;
+        this.receiptRetryUnresolved = false;
         this.receiptCancellationPending = false;
     }
 

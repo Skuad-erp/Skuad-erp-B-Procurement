@@ -15,6 +15,8 @@ import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
+    String DELAYED_ORDER_CONDITION = "po.status = 'CONFIRMED' AND po.expected_arrival_date < :today";
+
     String MATCHING_ORDERS = """
             FROM purchase_orders po
             JOIN vendors v ON v.id = po.vendor_id
@@ -22,6 +24,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
               AND po.created_at < :endExclusive
               AND po.status IN (:statuses)
               AND (:vendorCode = '' OR v.vendor_code = :vendorCode)
+              AND (NOT :delayed OR (
+            """ + DELAYED_ORDER_CONDITION + """
+              ))
               AND (:keyword = ''
                    OR strpos(lower(po.po_number), lower(:keyword)) > 0
                    OR strpos(lower(po.vendor_name_snapshot), lower(:keyword)) > 0)
@@ -83,6 +88,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             @Param("statuses") List<String> statuses,
             @Param("vendorCode") String vendorCode,
             @Param("keyword") String keyword,
+            @Param("delayed") boolean delayed,
+            @Param("today") LocalDate today,
             @Param("sortBy") String sortBy,
             @Param("sortDirection") String sortDirection,
             @Param("pageSize") int pageSize,
@@ -95,14 +102,17 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             @Param("endExclusive") LocalDateTime endExclusive,
             @Param("statuses") List<String> statuses,
             @Param("vendorCode") String vendorCode,
-            @Param("keyword") String keyword
+            @Param("keyword") String keyword,
+            @Param("delayed") boolean delayed,
+            @Param("today") LocalDate today
     );
     @Query(value = """
             SELECT count(*) AS "totalCount",
                    count(*) FILTER (WHERE po.status = 'DRAFT') AS "draftCount",
                    count(*) FILTER (WHERE po.status = 'CONFIRMED') AS "confirmedCount",
                    count(*) FILTER (
-                       WHERE po.status = 'CONFIRMED' AND po.expected_arrival_date < :today
+                       WHERE
+            """ + DELAYED_ORDER_CONDITION + """
                    ) AS "delayedCount"
             FROM purchase_orders po
             WHERE po.created_at >= :startInclusive

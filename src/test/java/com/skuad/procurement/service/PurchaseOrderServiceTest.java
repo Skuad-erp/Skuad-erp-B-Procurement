@@ -1,12 +1,17 @@
 package com.skuad.procurement.service;
 
 import com.skuad.procurement.client.inventory.InventoryStockChangeClient;
+import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeUnavailableException;
 import com.skuad.procurement.client.inventory.InventoryStockChangeRequest;
 import com.skuad.procurement.client.inventory.InventoryStockChangeResponse;
+import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse;
+import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse.Status;
 import com.skuad.procurement.client.inventory.InventoryWarehouseClient;
 import com.skuad.procurement.client.inventory.InventoryWarehouseResponse;
 import com.skuad.procurement.client.item.ItemLookupClient;
 import com.skuad.procurement.client.item.ItemLookupResponse;
+import com.skuad.procurement.dto.PurchaseOrderCreateRequest;
+import com.skuad.procurement.dto.PurchaseOrderCreateResponse;
 import com.skuad.procurement.dto.PurchaseOrderDetailResponse;
 import com.skuad.procurement.dto.PurchaseOrderReceiveRequest;
 import com.skuad.procurement.entity.PurchaseOrder;
@@ -50,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -85,10 +91,37 @@ class PurchaseOrderServiceTest {
         today = LocalDate.now(SEOUL);
         vendor = Vendor.builder().vendorCode("VD-003").name("한라엔진부품").build();
         ReflectionTestUtils.setField(vendor, "id", VENDOR_ID);
-        when(transactions.getTransaction(any(TransactionDefinition.class)))
+        // Status changes use TransactionTemplate, while the detail read is a direct unit call.
+        lenient().when(transactions.getTransaction(any(TransactionDefinition.class)))
                 .thenAnswer(invocation -> new SimpleTransactionStatus());
         service = new PurchaseOrderService(orders, lines, vendors, Optional.of(warehouses),
                 Optional.of(stockChanges), Optional.of(items), transactions, jsonMapper);
+    }
+
+    @Test
+    void storesCreatorNameAndReadsItFromOrderDetail() {
+        PurchaseOrderCreateRequest request = new PurchaseOrderCreateRequest(
+                vendor.getVendorCode(), WAREHOUSE_CODE, null, null, List.of());
+        when(warehouses.findByCode(WAREHOUSE_CODE))
+                .thenReturn(Optional.of(new InventoryWarehouseResponse(WAREHOUSE_CODE, "HQ", true)));
+        when(vendors.findForUpdateByVendorCode(vendor.getVendorCode())).thenReturn(Optional.of(vendor));
+        when(orders.nextPurchaseOrderSequence()).thenReturn(ORDER_ID);
+        when(orders.save(any(PurchaseOrder.class))).thenAnswer(invocation -> {
+            PurchaseOrder order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "id", ORDER_ID);
+            return order;
+        });
+
+        PurchaseOrderCreateResponse created = service.createDraft(request, ACTOR.employeeNumber(), ACTOR.name());
+
+        ArgumentCaptor<PurchaseOrder> savedOrder = ArgumentCaptor.forClass(PurchaseOrder.class);
+        verify(orders).save(savedOrder.capture());
+        when(orders.findByPoNumber(created.poNumber())).thenReturn(Optional.of(savedOrder.getValue()));
+        when(vendors.findById(VENDOR_ID)).thenReturn(Optional.of(vendor));
+        PurchaseOrderDetailResponse detail = service.getPurchaseOrder(created.poNumber());
+
+        assertEquals(ACTOR.employeeNumber(), detail.createdBy());
+        assertEquals(ACTOR.name(), detail.createdByName());
     }
 
     @Test
@@ -101,11 +134,12 @@ class PurchaseOrderServiceTest {
         when(vendors.findForUpdateById(VENDOR_ID)).thenReturn(Optional.of(vendor));
         stubConfirmationLookups(true);
 
-        PurchaseOrderDetailResponse response = service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber());
+        PurchaseOrderDetailResponse response = service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber(), ACTOR.name());
 
         assertEquals(CONFIRMED, response.status());
         assertEquals(CONFIRMED, order.getStatus());
         assertEquals(ACTOR.employeeNumber(), response.confirmedBy());
+        assertEquals(ACTOR.name(), response.confirmedByName());
         assertNotNull(response.confirmedAt());
         assertEquals(0, line.getReceivedQuantity());
         verifyNoInteractions(stockChanges);
@@ -117,11 +151,12 @@ class PurchaseOrderServiceTest {
         when(orders.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(order));
 
         InvalidPurchaseOrderInputException failure = assertThrows(InvalidPurchaseOrderInputException.class,
-                () -> service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber()));
+                () -> service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber(), ACTOR.name()));
 
         assertEquals("expectedArrivalDate", failure.getField());
         assertEquals(DRAFT, order.getStatus());
         assertNull(order.getConfirmedAt());
+        assertNull(order.getConfirmedByNameSnapshot());
         verifyNoInteractions(stockChanges);
     }
 
@@ -133,7 +168,7 @@ class PurchaseOrderServiceTest {
         stubConfirmationLookups(false);
 
         InvalidPurchaseOrderInputException failure = assertThrows(InvalidPurchaseOrderInputException.class,
-                () -> service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber()));
+                () -> service.confirmDraft(PO_NUMBER, ACTOR.employeeNumber(), ACTOR.name()));
 
         assertEquals("lines[0].sku", failure.getField());
         assertEquals(DRAFT, order.getStatus());
@@ -160,6 +195,7 @@ class PurchaseOrderServiceTest {
         assertEquals(RECEIVED, response.status());
         assertEquals(RECEIVED, order.getStatus());
         assertEquals(ACTOR.employeeNumber(), response.receivedBy());
+        assertEquals(ACTOR.name(), response.receivedByName());
         assertEquals(receivedDate, response.receivedDate());
         assertEquals(processedAt.toLocalDateTime(), response.receivedAt());
         assertEquals(ORDERED_QUANTITY, line.getReceivedQuantity());
@@ -174,6 +210,60 @@ class PurchaseOrderServiceTest {
                 PurchaseOrder.RECEIPT_CHANGE_TYPE, PO_NUMBER, WAREHOUSE_CODE, null, receivedDate, ACTOR,
                 List.of(new InventoryStockChangeRequest.Line(1, SKU, ORDERED_QUANTITY)));
         assertEquals(expected, jsonMapper.readValue(body.getValue(), InventoryStockChangeRequest.class));
+    }
+
+    @Test
+    void recoversReceiptWithTheFirstActorWhenAnotherUserRetries() {
+        PurchaseOrder order = confirmedOrder();
+        when(orders.findForUpdateByPoNumber(PO_NUMBER)).thenReturn(Optional.of(order));
+        when(lines.findAllByPoIdOrderByLineNoAsc(ORDER_ID)).thenReturn(List.of(orderLine()));
+        when(vendors.findById(VENDOR_ID)).thenReturn(Optional.of(vendor));
+
+        LocalDate receivedDate = today;
+        OffsetDateTime processedAt = receivedDate.atTime(10, 0).atZone(SEOUL).toOffsetDateTime();
+        InventoryStockChangeResponse result = new InventoryStockChangeResponse(
+                PurchaseOrder.RECEIPT_CHANGE_TYPE, PO_NUMBER, WAREHOUSE_CODE, null, receivedDate,
+                processedAt, true, List.of(new InventoryStockChangeResponse.LineResult(1, SKU, ORDERED_QUANTITY, 100)));
+        when(stockChanges.prepareChange(anyString())).thenReturn(() -> {
+            throw new StockChangeUnavailableException("Inventory 입고 응답 유실");
+        });
+        when(stockChanges.findResult(PO_NUMBER, PurchaseOrder.RECEIPT_CHANGE_TYPE)).thenReturn(
+                new InventoryStockChangeResultResponse(Status.NOT_APPLIED, null),
+                new InventoryStockChangeResultResponse(Status.APPLIED, result));
+        when(stockChanges.change(anyString())).thenReturn(result);
+
+        PurchaseOrderReceiveRequest request = receipt(receivedDate, ORDERED_QUANTITY);
+        assertThrows(StockChangeUnavailableException.class,
+                () -> service.receivePurchaseOrder(PO_NUMBER, request, ACTOR));
+        String savedRequest = order.getInventoryRequest();
+        assertNotNull(savedRequest);
+
+        InventoryStockChangeRequest.Actor retrier = new InventoryStockChangeRequest.Actor("HQ002", "신다솔");
+        PurchaseOrderDetailResponse response = service.receivePurchaseOrder(PO_NUMBER, request, retrier);
+
+        verify(stockChanges).change(savedRequest);
+        assertEquals(RECEIVED, response.status());
+        assertEquals(ACTOR.employeeNumber(), response.receivedBy());
+        assertEquals(ACTOR.name(), response.receivedByName());
+        assertNull(order.getInventoryRequest());
+    }
+
+    @Test
+    void keepsEmployeeNumbersAndNullNamesForOldOrders() {
+        PurchaseOrder order = confirmedOrder();
+        order.startReceipt("{}");
+        order.completeReceipt("HQ003", null, today, today.atTime(10, 0));
+        when(orders.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(order));
+        when(vendors.findById(VENDOR_ID)).thenReturn(Optional.of(vendor));
+
+        PurchaseOrderDetailResponse detail = service.getPurchaseOrder(PO_NUMBER);
+
+        assertEquals(ACTOR.employeeNumber(), detail.createdBy());
+        assertEquals(ACTOR.employeeNumber(), detail.confirmedBy());
+        assertEquals("HQ003", detail.receivedBy());
+        assertNull(detail.createdByName());
+        assertNull(detail.confirmedByName());
+        assertNull(detail.receivedByName());
     }
 
     @Test
@@ -212,7 +302,7 @@ class PurchaseOrderServiceTest {
     void rejectsCancellationAfterReceipt() {
         PurchaseOrder order = confirmedOrder();
         order.startReceipt("{}");
-        order.completeReceipt(ACTOR.employeeNumber(), today, today.atTime(10, 0));
+        order.completeReceipt(ACTOR.employeeNumber(), ACTOR.name(), today, today.atTime(10, 0));
         when(orders.findForUpdateByPoNumber(PO_NUMBER)).thenReturn(Optional.of(order));
 
         assertThrows(PurchaseOrderStatusConflictException.class, () -> service.cancelPurchaseOrder(PO_NUMBER));
@@ -244,7 +334,7 @@ class PurchaseOrderServiceTest {
     private PurchaseOrder confirmedOrder() {
         PurchaseOrder order = draft(today);
         LocalDateTime confirmedAt = today.minusDays(1).atTime(10, 0);
-        order.confirm(ACTOR.employeeNumber(), confirmedAt);
+        order.confirm(ACTOR.employeeNumber(), null, confirmedAt);
         return order;
     }
 

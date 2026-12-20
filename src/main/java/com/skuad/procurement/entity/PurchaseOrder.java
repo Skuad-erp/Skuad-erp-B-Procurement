@@ -43,11 +43,17 @@ public class PurchaseOrder {
     @Column(name = "created_by", nullable = false, length = 32)
     private String createdBy;
 
+    @Column(name = "created_by_name_snapshot", columnDefinition = "text")
+    private String createdByNameSnapshot;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
     @Column(name = "confirmed_by", length = 32)
     private String confirmedBy;
+
+    @Column(name = "confirmed_by_name_snapshot", columnDefinition = "text")
+    private String confirmedByNameSnapshot;
 
     @Column(name = "confirmed_at")
     private LocalDateTime confirmedAt;
@@ -60,6 +66,9 @@ public class PurchaseOrder {
 
     @Column(name = "received_by", length = 32)
     private String receivedBy;
+
+    @Column(name = "received_by_name_snapshot", columnDefinition = "text")
+    private String receivedByNameSnapshot;
 
     @Column(name = "received_at")
     private LocalDateTime receivedAt;
@@ -99,7 +108,7 @@ public class PurchaseOrder {
         this.version++;
     }
 
-    public void confirm(String confirmedBy, LocalDateTime confirmedAt) {
+    public void confirm(String confirmedBy, String confirmedByName, LocalDateTime confirmedAt) {
         if (this.status != PurchaseOrderStatus.DRAFT) {
             throw new PurchaseOrderStatusConflictException(
                     "초안 상태의 구매 주문만 확정할 수 있습니다.");
@@ -107,6 +116,7 @@ public class PurchaseOrder {
 
         this.status = PurchaseOrderStatus.CONFIRMED;
         this.confirmedBy = confirmedBy;
+        this.confirmedByNameSnapshot = confirmedByName;
         this.confirmedAt = confirmedAt;
         this.confirmedDate = confirmedAt.toLocalDate();
         this.version++;
@@ -121,13 +131,15 @@ public class PurchaseOrder {
         this.inventoryRequest = requestJson;
     }
 
-    public void completeReceipt(String receivedBy, LocalDate receivedDate, LocalDateTime receivedAt) {
+    public void completeReceipt(String receivedBy, String receivedByName, LocalDate receivedDate,
+                                LocalDateTime receivedAt) {
         if (this.status != PurchaseOrderStatus.CONFIRMED
                 || !RECEIPT_CHANGE_TYPE.equals(this.inventoryChangeType)) {
             throw new PurchaseOrderStatusConflictException("진행 중인 입고 요청만 완료할 수 있습니다.");
         }
 
         this.receivedBy = receivedBy;
+        this.receivedByNameSnapshot = receivedByName;
         this.receivedDate = receivedDate;
         this.receivedAt = receivedAt;
         this.status = PurchaseOrderStatus.RECEIVED;
@@ -204,6 +216,7 @@ public class PurchaseOrder {
             Vendor vendor,
             String targetWarehouseCode,
             String createdBy,
+            String createdByNameSnapshot,
             LocalDateTime createdAt,
             LocalDate expectedArrivalDate,
             String note
@@ -214,6 +227,7 @@ public class PurchaseOrder {
         this.targetWarehouseCode = targetWarehouseCode;
         this.status = PurchaseOrderStatus.DRAFT;
         this.createdBy = createdBy;
+        this.createdByNameSnapshot = createdByNameSnapshot;
         this.createdAt = createdAt;
         this.expectedArrivalDate = expectedArrivalDate;
         this.note = note;

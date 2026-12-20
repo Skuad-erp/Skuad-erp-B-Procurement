@@ -8,6 +8,7 @@ import com.skuad.procurement.client.inventory.InventoryStockChangeClient;
 import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeRejectedException;
 import com.skuad.procurement.client.inventory.InventoryStockChangeClient.StockChangeUnavailableException;
 import com.skuad.procurement.client.inventory.InventoryStockChangeRequest;
+import com.skuad.procurement.client.inventory.InventoryStockChangeRequest.Actor;
 import com.skuad.procurement.client.inventory.InventoryStockChangeResponse;
 import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse;
 import com.skuad.procurement.client.inventory.InventoryStockChangeResultResponse.Status;
@@ -81,7 +82,9 @@ public class PurchaseOrderService {
     private final JsonMapper jsonMapper;
     private final Set<String> activeReceiptOrders = ConcurrentHashMap.newKeySet();
 
-    public PurchaseOrderCreateResponse createDraft(PurchaseOrderCreateRequest request, String createdBy) {
+    public PurchaseOrderCreateResponse createDraft(
+            PurchaseOrderCreateRequest request, String createdBy, String createdByName
+    ) {
         LocalDateTime createdAt = LocalDateTime.now(SEOUL_ZONE);
         validateDraftExpectedArrivalDate(request.expectedArrivalDate(), createdAt.toLocalDate());
 
@@ -97,6 +100,7 @@ public class PurchaseOrderService {
                     .vendor(vendor)
                     .targetWarehouseCode(warehouseCode)
                     .createdBy(createdBy)
+                    .createdByNameSnapshot(createdByName)
                     .createdAt(createdAt)
                     .expectedArrivalDate(request.expectedArrivalDate())
                     .note(request.note())
@@ -168,7 +172,7 @@ public class PurchaseOrderService {
         });
     }
 
-    public PurchaseOrderDetailResponse confirmDraft(String poNumber, String confirmedBy) {
+    public PurchaseOrderDetailResponse confirmDraft(String poNumber, String confirmedBy, String confirmedByName) {
         ConfirmationSnapshot snapshot = readConfirmationSnapshot(poNumber);
 
         requireActiveHqWarehouse(snapshot.targetWarehouseCode());
@@ -189,7 +193,7 @@ public class PurchaseOrderService {
 
             LocalDateTime confirmedAt = LocalDateTime.now(SEOUL_ZONE);
             validateConfirmationArrivalDate(order.getExpectedArrivalDate(), confirmedAt.toLocalDate());
-            order.confirm(confirmedBy, confirmedAt);
+            order.confirm(confirmedBy, confirmedByName, confirmedAt);
 
             return toDetailResponse(order, vendor, orderLines);
         });
@@ -523,7 +527,8 @@ public class PurchaseOrderService {
             }
 
             LocalDateTime processedAt = result.processedAt().atZoneSameInstant(SEOUL_ZONE).toLocalDateTime();
-            order.completeReceipt(firstRequest.actor().employeeNumber(), firstRequest.businessDate(), processedAt);
+            Actor actor = firstRequest.actor();
+            order.completeReceipt(actor.employeeNumber(), actor.name(), firstRequest.businessDate(), processedAt);
             return loadOrderDetail(order);
         });
     }
@@ -778,11 +783,14 @@ public class PurchaseOrderService {
                 order.getExpectedArrivalDate(),
                 order.getNote(),
                 order.getCreatedBy(),
+                order.getCreatedByNameSnapshot(),
                 order.getCreatedAt(),
                 order.getConfirmedBy(),
+                order.getConfirmedByNameSnapshot(),
                 order.getConfirmedDate(),
                 order.getConfirmedAt(),
                 order.getReceivedBy(),
+                order.getReceivedByNameSnapshot(),
                 order.getReceivedDate(),
                 order.getReceivedAt(),
                 totalAmount,

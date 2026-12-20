@@ -25,8 +25,8 @@ public class PurchaseOrderController {
             @Valid @RequestBody PurchaseOrderCreateRequest request,
             @AuthenticationPrincipal Jwt user
     ) {
-        String createdBy = user.getSubject();
-        PurchaseOrderCreateResponse response = purchaseOrderService.createDraft(request, createdBy);
+        PurchaseOrderCreateResponse response = purchaseOrderService.createDraft(
+                request, user.getSubject(), user.getClaimAsString("name"));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(response));
     }
@@ -44,8 +44,8 @@ public class PurchaseOrderController {
             @PathVariable("poNumber") String poNumber,
             @AuthenticationPrincipal Jwt user
     ) {
-        String confirmedBy = user.getSubject();
-        PurchaseOrderDetailResponse response = purchaseOrderService.confirmDraft(poNumber, confirmedBy);
+        PurchaseOrderDetailResponse response = purchaseOrderService.confirmDraft(
+                poNumber, user.getSubject(), user.getClaimAsString("name"));
         return ApiResponse.success(response);
     }
 

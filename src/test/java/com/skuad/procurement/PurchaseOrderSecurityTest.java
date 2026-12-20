@@ -1,6 +1,7 @@
 package com.skuad.procurement;
 
 import com.skuad.procurement.controller.PurchaseOrderController;
+import com.skuad.procurement.dto.PurchaseOrderCreateRequest;
 import com.skuad.procurement.service.PurchaseOrderService;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -41,6 +45,8 @@ class PurchaseOrderSecurityTest {
 
     private static final String ORDER_NUMBER = "PO-2026-0001";
     private static final String TOKEN = "purchase-order-test-token";
+    private static final String TOKEN_SUBJECT = "TEST001";
+    private static final String TOKEN_NAME = "검수 담당자";
 
     @Autowired
     private MockMvc mockMvc;
@@ -50,6 +56,29 @@ class PurchaseOrderSecurityTest {
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
+
+    @Test
+    void takesCreatorIdentityFromAccessToken() throws Exception {
+        MockHttpServletRequestBuilder request = post("/api/purchase-orders")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"vendorCode":"VD-001","targetWarehouseCode":"WH-HQ-001"}
+                        """);
+
+        mockMvc.perform(authenticatedRequest(request, "HQ_MANAGER", "HQ", "HQ", "ACTIVE"))
+                .andExpect(status().isCreated());
+
+        verify(purchaseOrderService).createDraft(any(PurchaseOrderCreateRequest.class),
+                eq(TOKEN_SUBJECT), eq(TOKEN_NAME));
+    }
+
+    @Test
+    void takesConfirmerIdentityFromAccessToken() throws Exception {
+        mockMvc.perform(authenticatedPost("confirm", "HQ_MANAGER", "HQ", "HQ", "ACTIVE"))
+                .andExpect(status().isOk());
+
+        verify(purchaseOrderService).confirmDraft(ORDER_NUMBER, TOKEN_SUBJECT, TOKEN_NAME);
+    }
 
     @ParameterizedTest(name = "{0}: {1} can proceed")
     @CsvSource({
@@ -110,12 +139,19 @@ class PurchaseOrderSecurityTest {
     private MockHttpServletRequestBuilder authenticatedPost(
             String operation, String role, String tenancyType, String tenancyCode, String accountStatus
     ) {
+        return authenticatedRequest(orderPost(operation), role, tenancyType, tenancyCode, accountStatus);
+    }
+
+    private MockHttpServletRequestBuilder authenticatedRequest(
+            MockHttpServletRequestBuilder request, String role, String tenancyType, String tenancyCode,
+            String accountStatus
+    ) {
         Jwt jwt = Jwt.withTokenValue(TOKEN)
                 .header("alg", "RS256")
-                .subject("TEST001")
+                .subject(TOKEN_SUBJECT)
                 .expiresAt(Instant.now().plusSeconds(300))
                 .claim("sid", "purchase-order-test-session")
-                .claim("name", "검수 담당자")
+                .claim("name", TOKEN_NAME)
                 .claim("role", role)
                 .claim("tenancy_type", tenancyType)
                 .claim("tenancy_code", tenancyCode)
@@ -123,7 +159,7 @@ class PurchaseOrderSecurityTest {
                 .build();
         when(jwtDecoder.decode(TOKEN)).thenReturn(jwt);
 
-        return orderPost(operation).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+        return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
     }
 
     private MockHttpServletRequestBuilder orderPost(String operation) {

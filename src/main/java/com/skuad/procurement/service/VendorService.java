@@ -62,7 +62,10 @@ public class VendorService {
                 .map(vendor -> new VendorListItemResponse(
                         vendor.getVendorCode(),
                         vendor.getName(),
-                        vendor.isActive()
+                        vendor.isActive(),
+                        vendor.getContactPerson(),
+                        vendor.getPhone(),
+                        vendor.getAddress()
                 ));
         return new PageResponse<>(
                 vendors.getContent(),
